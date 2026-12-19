@@ -1,0 +1,90 @@
+// Full CLI flow against an in-memory mock of SPEC's HTTP API (always runs).
+import { afterAll, describe, expect, test } from "bun:test";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { MOCK_TOKEN, startMockServer } from "./mock-server";
+import { inProcessRunner, processRunner, tmp } from "./helpers";
+import { fullFlow } from "./flow";
+import { configPath, readConfig } from "../src/config";
+
+const mock = startMockServer();
+afterAll(() => mock.stop());
+const env = { VITRINE_URL: mock.url, VITRINE_TOKEN: MOCK_TOKEN };
+
+describe("cli against mock server", () => {
+  test("full flow (in-process)", async () => {
+    await fullFlow(inProcessRunner(env));
+  });
+
+  test("full flow (subprocess, real binary entry)", async () => {
+    await fullFlow(processRunner(env));
+  }, 30_000);
+
+  test("help and usage errors", async () => {
+    const cli = inProcessRunner({});
+    const h = await cli(["--help"]);
+    expect(h.code).toBe(0);
+    expect(h.stdout).toContain("Exit codes");
+    for (const c of ["publish", "edit", "ls", "get", "cat", "pull", "share", "versions", "rollback", "rm", "guide", "token", "kv", "login"]) {
+      const r = await cli([c, "--help"]);
+      expect(r.code).toBe(0);
+      expect(r.stdout).toContain(`Usage: vitrine ${c}`);
+    }
+    expect((await cli(["help", "edit"])).stdout).toContain("Usage: vitrine edit");
+    expect((await cli(["--version"])).stdout).toMatch(/^\d+\.\d+\.\d+/);
+    expect((await cli(["nope"])).code).toBe(2);
+    expect((await cli(["get"])).code).toBe(2);
+    expect((await cli(["get", "a", "b"])).code).toBe(2);
+    expect((await cli(["ls", "--bogus"])).code).toBe(2);
+  });
+
+  test("missing config is an auth error (exit 4)", async () => {
+    const r = await inProcessRunner({})(["ls", "--json"]);
+    expect(r.code).toBe(4);
+    expect(r.json.exit_code).toBe(4);
+  });
+
+  test("publish argument validation", async () => {
+    const cli = inProcessRunner(env);
+    const dir = tmp();
+    writeFileSync(join(dir, "a.css"), "x");
+    expect((await cli(["publish", dir])).code).toBe(2); // no index.html
+    expect((await cli(["publish", join(dir, "a.css"), "--id", "x"])).code).toBe(2); // no --base
+    expect((await cli(["publish", join(dir, "a.css"), "--base", "v"])).code).toBe(2); // --base without --id
+    const r = await cli(["publish", join(dir, "a.css"), "--id", "x", "--base", "v", "--mode", "weird"]);
+    expect(r.code).toBe(2);
+    expect((await cli(["edit", "x", "--base", "v", "--old", "a"])).code).toBe(2); // unpaired
+    expect((await cli(["edit", "x", "--old", "a", "--new", "b"])).code).toBe(2); // no base
+  });
+
+  test("conflict output names the live version and a retry command", async () => {
+    const cli = inProcessRunner(env);
+    const dir = tmp();
+    writeFileSync(join(dir, "index.html"), "<h1>a</h1>");
+    const c = await cli(["publish", dir, "--json"]);
+    const id = c.json.artifact.id;
+    const live = c.json.version.id;
+    const r = await cli(["publish", dir, "--id", id, "--base", "v_stale"]);
+    expect(r.code).toBe(3);
+    expect(r.stderr).toContain(`live version is ${live}`);
+    expect(r.stderr).toContain(`--base ${live}`);
+  });
+
+  test("login verifies and stores config; bad token exits 4 and stores nothing", async () => {
+    const home = tmp();
+    const cli = inProcessRunner({ HOME: home });
+    const bad = await cli(["login", "--url", mock.url, "--token", "vt_bad"]);
+    expect(bad.code).toBe(4);
+    expect(readConfig(configPath({ HOME: home }))).toEqual({});
+    const ok = await cli(["login", "--url", mock.url + "/", "--token", MOCK_TOKEN]);
+    expect(ok.code).toBe(0);
+    expect(readConfig(configPath({ HOME: home }))).toEqual({ url: mock.url, token: MOCK_TOKEN });
+    expect((await cli(["ls"])).code).toBe(0); // uses stored config
+  });
+
+  test("token create prints the secret", async () => {
+    const r = await inProcessRunner(env)(["token", "create", "ci-bot"]);
+    expect(r.code).toBe(0);
+    expect(r.stdout).toContain("vt_new");
+  });
+});

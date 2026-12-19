@@ -1,0 +1,14 @@
+{
+  "name": "@vitrine/shared",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Types and typed HTTP client for the vitrine API (bundled into the CLI at build time).",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "bun test"
+  },
+  "license": "MIT"
+}

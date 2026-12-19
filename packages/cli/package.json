@@ -1,0 +1,20 @@
+{
+  "name": "@phall1/vitrine",
+  "version": "0.1.0",
+  "description": "CLI for vitrine: publish and share HTML artifacts from any agent harness",
+  "type": "module",
+  "license": "MIT",
+  "repository": { "type": "git", "url": "git+https://github.com/phall1/vitrine.git", "directory": "packages/cli" },
+  "bin": { "vitrine": "dist/vitrine.js" },
+  "files": ["dist"],
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "build": "bun build src/bin.ts --target node --outfile dist/vitrine.js && chmod +x dist/vitrine.js",
+    "dev": "bun src/bin.ts",
+    "test": "bun test",
+    "prepublishOnly": "bun run build"
+  },
+  "devDependencies": {
+    "@vitrine/shared": "workspace:*"
+  }
+}
