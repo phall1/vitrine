@@ -142,8 +142,9 @@ export function startMockServer() {
           return json({ keys: [...a.kv.keys()].filter((k) => k.startsWith(prefix)).map((key) => ({ key })) });
         }
         if (key && req.method === "PUT") {
-          a.kv.set(key, body);
-          return json({ key, value: body });
+          if (!body || !("value" in body)) return err(400, "bad_request", 'body must be {"value": ...}');
+          a.kv.set(key, body.value);
+          return json({ key, value: body.value });
         }
         if (key && req.method === "GET") {
           return a.kv.has(key) ? json({ key, value: a.kv.get(key) }) : err(404, "not_found", "no such key");

@@ -139,8 +139,9 @@ export class VitrineClient {
   kvGet(id: string, key: string) {
     return this.json("GET", `/artifacts/${enc(id)}/kv/${enc(key)}`);
   }
+  /** Body is `{value}` (SPEC leaves the PUT body open; the reference server requires this envelope). */
   kvSet(id: string, key: string, value: unknown) {
-    return this.json("PUT", `/artifacts/${enc(id)}/kv/${enc(key)}`, { body: value });
+    return this.json("PUT", `/artifacts/${enc(id)}/kv/${enc(key)}`, { body: { value } });
   }
   kvDelete(id: string, key: string) {
     return this.json("DELETE", `/artifacts/${enc(id)}/kv/${enc(key)}`);

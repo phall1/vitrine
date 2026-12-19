@@ -272,6 +272,7 @@ const edit: CommandDef = {
     new: { type: "string", multiple: true, value: "TEXT", desc: "Replacement text (repeatable, pairs with --old)" },
     edits: { type: "string", value: "FILE", desc: "JSON edits file, or - for stdin" },
     path: { type: "string", value: "PATH", desc: "File to edit (default index.html)" },
+    label: { type: "string", value: "LABEL", desc: "Short label for the new version" },
   },
   examples: [
     "vitrine edit 3f2c... --base v_01J... --old '<h1>Draft</h1>' --new '<h1>Final</h1>'",
@@ -303,7 +304,12 @@ const edit: CommandDef = {
     if (!base) base = requireBase(v, id!);
     ctx.baseVersion = base;
     ctx.conflictHint = `Re-read the file (vitrine cat ${id}${path ? ` ${path}` : ""}), check your old text still matches, retry with --base <live_version>`;
-    const res = await ctx.client().edit(id!, { base_version: base, ...(path ? { path } : {}), edits });
+    const res = await ctx.client().edit(id!, {
+      base_version: base,
+      ...(path ? { path } : {}),
+      ...(str(v.label) ? { label: str(v.label) } : {}),
+      edits,
+    });
     ctx.result(res, () =>
       [
         publishedSummary(ctx, res, `Applied ${edits.length} edit(s) to`, id),

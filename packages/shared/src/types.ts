@@ -74,6 +74,7 @@ export interface EditBody {
   base_version: string;
   path?: string;
   edits: TextEdit[];
+  label?: string;
 }
 
 export interface PatchArtifactBody {
@@ -86,6 +87,7 @@ export interface PatchArtifactBody {
 export interface RollbackBody {
   version: string;
   base_version: string;
+  label?: string;
 }
 
 /** Response of create / publish / edit / rollback. Spec: "Returns artifact + version + urls". */
