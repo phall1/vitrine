@@ -1,0 +1,11 @@
+{
+  "name": "@vitrine/evals",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "render-check": "bun render-check.ts"
+  },
+  "devDependencies": {
+    "playwright": "^1.66.1"
+  }
+}
