@@ -107,3 +107,28 @@ Tool descriptions carry the same rules as the guide (optimistic concurrency, iso
    real artifact (designs for vitrine itself); all publish successfully and render with no console errors
    in Playwright; friction found is fixed in docs/API.
 5. Public repo `phall1/vitrine`, MIT, README with quickstart for all three interfaces.
+
+## Server implementation notes and deviations (v1)
+Recorded by the server implementation; docs/API.md is the detailed reference.
+- **Token API (addition):** `POST/GET /api/v1/tokens`, `DELETE /api/v1/tokens/:id` (admin), plus
+  `GET /api/v1/whoami`, `GET /api/v1/health`, `GET /api/v1/artifacts/:id/versions/:vid`. Admin = principal
+  `admin` (bootstrap token) or anyone listed in the `ADMINS` var.
+- **Private content URLs:** the content origin never reads credentials, so private artifacts are served only
+  through a signed version segment `/a/<id>/<version>~<exp>~<hmac>/<path>` minted by the viewer (and returned
+  to owners as `urls.preview`, 12h). Unsigned `/a/…` for private artifacts is 404.
+- **CSP sandbox in both modes:** content responses carry the sandbox CSP even when `CONTENT_ORIGIN` is set
+  (defense in depth; artifacts behave identically on both targets and cannot share storage via the content origin).
+  Content also sends `Access-Control-Allow-Origin: *`, required for sandboxed (opaque-origin) pages to fetch
+  their own files and load module scripts.
+- **Storage bridge delivery:** the `window.vitrine.storage` shim is injected by the content server into
+  every served HTML document (after `<head>`); it talks to the viewer page via `postMessage`. Outside the viewer
+  its calls reject. Missing keys resolve to `null`.
+- **Rollback** publishes a new version (parent = base) whose files equal the target; history is append-only.
+- **PATCH `base_version`** is optional (checked when present) so visibility/title changes need no re-read.
+- **Ambient credentials** (session cookie, Tailscale header, Access JWT) are accepted for non-GET API calls only
+  from the app origin (Origin / Sec-Fetch-Site check). `/mcp` accepts bearer tokens only.
+- **Viewer login:** `/login` accepts a token and stores it in an HttpOnly SameSite=Strict cookie on the app origin.
+- **Migrations:** `packages/server/migrations/*.sql`, idempotent; the worker self-applies missing ones on first
+  request, recording them in wrangler's `d1_migrations` table so alchemy/wrangler-applied runs agree.
+- **Bundled text:** `docs/GUIDE.md` and migrations are compiled into `src/generated/assets.ts` by
+  `bun run gen` (run by `dev`/`test`) so any bundler works without text loaders.

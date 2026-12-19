@@ -1,0 +1,140 @@
+// Artifact content serving at /a/<id>/<version|live>/<path>, with isolation headers.
+import type { Context } from "hono";
+import { getSigningKey } from "./db";
+import type { AppEnv, Env } from "./env";
+import { type ArtifactRow, getArtifact, getVersion } from "./store";
+import { b64urlEncode, safeEqual } from "./util";
+
+export const SANDBOX = "allow-scripts allow-forms allow-popups allow-modals allow-downloads";
+export const CONTENT_CSP = `sandbox ${SANDBOX}`;
+
+export function appOrigin(c: Context<AppEnv>): string {
+  return c.env.APP_ORIGIN ? new URL(c.env.APP_ORIGIN).origin : new URL(c.req.url).origin;
+}
+
+export function contentOrigin(c: Context<AppEnv>): string {
+  return c.env.CONTENT_ORIGIN ? new URL(c.env.CONTENT_ORIGIN).origin : appOrigin(c);
+}
+
+/** True when this request arrived on the dedicated content host. */
+export function isContentHost(c: Context<AppEnv>): boolean {
+  if (!c.env.CONTENT_ORIGIN) return false;
+  return new URL(c.req.url).host === new URL(c.env.CONTENT_ORIGIN).host;
+}
+
+// ---- signed version segments: <version>~<exp>~<sig> ----
+// Private artifacts are only reachable on the content origin through a short-lived signed
+// segment minted for a viewer who is allowed to see them. The content origin never reads auth.
+
+async function mac(env: Env, msg: string): Promise<string> {
+  const key = await getSigningKey(env);
+  const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(msg));
+  return b64urlEncode(new Uint8Array(sig)).slice(0, 32);
+}
+
+export async function signSegment(env: Env, id: string, version: string, ttlSeconds = 12 * 3600): Promise<string> {
+  const exp = Math.floor(Date.now() / 1000) + ttlSeconds;
+  return `${version}~${exp}~${await mac(env, `${id}/${version}/${exp}`)}`;
+}
+
+async function verifySegment(env: Env, id: string, seg: string): Promise<{ version: string; signed: boolean } | null> {
+  const parts = seg.split("~");
+  if (parts.length === 1) return { version: seg, signed: false };
+  if (parts.length !== 3) return null;
+  const [version, expStr, sig] = parts;
+  const exp = Number(expStr);
+  if (!Number.isFinite(exp) || exp * 1000 < Date.now()) return null;
+  return safeEqual(sig, await mac(env, `${id}/${version}/${exp}`)) ? { version, signed: true } : null;
+}
+
+/** Public URLs for an artifact. `preview` is a signed URL that works even for private artifacts. */
+export async function artifactUrls(c: Context<AppEnv>, a: ArtifactRow, opts: { sign?: boolean } = {}) {
+  const app = appOrigin(c);
+  const content = contentOrigin(c);
+  const urls: Record<string, string> = {
+    viewer: `${app}/v/${a.id}`,
+    live: `${content}/a/${a.id}/live/`,
+    api: `${app}/api/v1/artifacts/${a.id}`,
+  };
+  if (a.live_version) urls.version = `${content}/a/${a.id}/${a.live_version}/`;
+  if (opts.sign && a.live_version && a.visibility === "private") {
+    urls.preview = `${content}/a/${a.id}/${await signSegment(c.env, a.id, a.live_version)}/`;
+  }
+  return urls;
+}
+
+// ---- storage bridge shim, injected into served HTML documents ----
+
+export const BRIDGE_SHIM = `<script data-vitrine-bridge>(()=>{if(window.vitrine)return;const P=new Map,R=Math.random().toString(36).slice(2);let n=0;addEventListener("message",e=>{const d=e.data;if(!d||d.vitrine!==1||e.source!==parent||!P.has(d.id))return;const p=P.get(d.id);P.delete(d.id);clearTimeout(p.t);d.ok?p.res(d.result):p.rej(new Error(d.error||"vitrine storage error"))});const call=(op,a)=>new Promise((res,rej)=>{if(parent===window)return rej(new Error("vitrine.storage is only available inside the vitrine viewer (/v/<id>)"));const id=R+":"+ ++n;const t=setTimeout(()=>{P.delete(id);rej(new Error("vitrine.storage timed out"))},15000);P.set(id,{res,rej,t});parent.postMessage({vitrine:1,id,op,...a},"*")});window.vitrine={storage:{get:k=>call("get",{key:k}),set:(k,v)=>call("set",{key:k,value:v}),delete:k=>call("delete",{key:k}),list:p=>call("list",{prefix:p||""})}}})();</script>`;
+
+/** Inserts the bridge shim right after <head>, else after the doctype/<html>, never before the doctype. */
+export function injectBridge(html: string): string {
+  for (const re of [/<head(\s[^>]*)?>/i, /<html(\s[^>]*)?>/i, /<!doctype[^>]*>/i]) {
+    const m = re.exec(html);
+    if (m) {
+      const at = m.index + m[0].length;
+      return html.slice(0, at) + BRIDGE_SHIM + html.slice(at);
+    }
+  }
+  return BRIDGE_SHIM + html;
+}
+
+export function contentHeaders(h: Headers): void {
+  h.set("Content-Security-Policy", CONTENT_CSP);
+  h.set("X-Content-Type-Options", "nosniff");
+  h.set("Referrer-Policy", "no-referrer");
+  // Sandboxed documents have an opaque origin: their own fetch()/module scripts are cross-origin.
+  h.set("Access-Control-Allow-Origin", "*");
+  h.set("Cross-Origin-Resource-Policy", "cross-origin");
+}
+
+function plain(status: number, body: string): Response {
+  const res = new Response(body, { status, headers: { "Content-Type": "text/plain; charset=utf-8" } });
+  contentHeaders(res.headers);
+  return res;
+}
+
+export async function serveContent(c: Context<AppEnv>): Promise<Response> {
+  const url = new URL(c.req.url);
+  if (c.env.CONTENT_ORIGIN && !isContentHost(c)) {
+    return c.redirect(new URL(url.pathname + url.search, c.env.CONTENT_ORIGIN).toString(), 302);
+  }
+  const parts = url.pathname.split("/"); // ["", "a", id, seg, ...rest]
+  const [, , id, seg] = parts;
+  if (!id || !seg) return plain(404, "not found");
+  if (parts.length === 4) return c.redirect(`${url.pathname}/${url.search}`, 301);
+  let path: string;
+  try {
+    path = parts.slice(4).map(decodeURIComponent).join("/");
+  } catch {
+    return plain(400, "bad path");
+  }
+  if (path === "" || path.endsWith("/")) path += "index.html";
+  if (path.split("/").some((s) => s === ".." || s === ".")) return plain(400, "bad path");
+
+  const a = await getArtifact(c.env, id);
+  const ref = a ? await verifySegment(c.env, id, seg) : null;
+  if (!a || !ref || (a.visibility === "private" && !ref.signed)) return plain(404, "not found");
+  const vid = ref.version === "live" ? a.live_version : ref.version;
+  const v = vid ? await getVersion(c.env, a.id, vid) : null;
+  const file = v?.files[path];
+  if (!v || !file) return plain(404, "not found");
+
+  const etag = `"${file.sha256}"`;
+  const headers = new Headers({ "Content-Type": file.content_type, ETag: etag });
+  contentHeaders(headers);
+  const cacheable = ref.version !== "live";
+  headers.set(
+    "Cache-Control",
+    !cacheable ? "no-cache" : ref.signed ? "private, max-age=3600" : "public, max-age=31536000, immutable",
+  );
+  if (c.req.header("if-none-match") === etag) return new Response(null, { status: 304, headers });
+
+  const obj = await c.env.BLOBS.get(`blobs/${file.sha256}`);
+  if (!obj) return plain(500, "blob missing");
+  if (file.content_type.startsWith("text/html")) {
+    return new Response(c.req.method === "HEAD" ? null : injectBridge(await obj.text()), { headers });
+  }
+  headers.set("Content-Length", String(file.size));
+  return new Response(c.req.method === "HEAD" ? null : obj.body, { headers });
+}
