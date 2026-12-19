@@ -1,0 +1,9 @@
+node_modules/
+.alchemy/
+.wrangler/
+.mf/
+dist/
+.env
+.env.*
+*.log
+evals/out/
