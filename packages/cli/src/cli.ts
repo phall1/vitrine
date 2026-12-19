@@ -118,12 +118,14 @@ function reportError(io: IO, json: boolean, err: unknown, ctx?: Ctx): number {
     Object.assign(extra, err.body ?? {}, { status: err.status });
     if (err.status === 409) {
       const live = err.liveVersion;
-      message = `conflict: ${ctx?.baseVersion ? `base ${ctx.baseVersion} is not live` : "base version is not live"}${live ? `; live version is ${live}` : ""}${err.message && err.message !== "conflict" ? ` (${err.message})` : ""}`;
+      message = `conflict: ${ctx?.baseVersion ? `base ${ctx.baseVersion} is not live` : "base version is not live"}${live ? `; live version is ${live}` : ` (${err.message})`}`;
       hint = ctx?.conflictHint ? ctx.conflictHint.replace("<live_version>", live ?? "<live_version>") : `Retry with --base ${live ?? "<live_version>"} after re-reading the artifact.`;
     } else if (err.status === 401 || err.status === 403) {
       hint = "Check your token: vitrine login --url <server> --token <vt_...> (or VITRINE_TOKEN).";
-    } else if (err.status === 404) {
-      hint = "Check the id with `vitrine ls`.";
+    } else if (Array.isArray(err.body?.topics) && err.body.topics.length) {
+      hint = `Topics: ${err.body.topics.join(", ")}`;
+    } else if (err.code === "not_found") {
+      hint = "Check the id with `vitrine ls` (and the path with `vitrine get`/`vitrine pull`).";
     }
   }
   const errCode = err instanceof VitrineApiError ? err.code : err instanceof UsageError ? "usage" : code === EXIT.auth ? "auth" : "error";
