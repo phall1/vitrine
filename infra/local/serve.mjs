@@ -22,6 +22,12 @@ const required = (k) => {
   return v;
 };
 
+// Trust boundary: the Worker honors Tailscale-User-Login only for Host = APP_ORIGIN's host (what
+// `tailscale serve` forwards) and rejects foreign Hosts (DNS rebinding), so browsers cannot forge an
+// identity. Local processes can (any user on this Mac can connect to loopback and set both headers).
+// The real fix, `tailscale serve unix:<0700 socket>` with this TCP port token-only, is not used because
+// tailscaled only serves Unix sockets for root or a sudo-capable operator, which an unattended
+// `alchemy deploy` is not. See SPEC.md "Local trust boundary".
 const host = env.VITRINE_HOST ?? "127.0.0.1";
 if (host !== "127.0.0.1" && host !== "::1" && host !== "localhost") {
   // TRUST_TAILSCALE_HEADERS is only safe when nothing but tailscale serve can reach us.

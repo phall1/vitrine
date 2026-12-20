@@ -18,7 +18,7 @@
  *   VITRINE_CONTENT_DOMAIN  cloudflare: optional isolated content hostname (CONTENT_ORIGIN)
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import * as Cloudflare from "@alchemy.run/cloudflare";
@@ -79,6 +79,13 @@ const nodeBinary = () => {
   throw new Error("node not found; set VITRINE_NODE to an absolute node binary");
 };
 
+/** State and logs hold the D1/R2 data, signing key and request logs: owner-only (also tightens existing dirs). */
+const privateDir = (dir: string) => {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  chmodSync(dir, 0o700);
+  return dir;
+};
+
 /** Admin bearer token, minted once and kept in alchemy state (vt_ like API tokens). */
 const bootstrapToken = Random("BootstrapToken", { bytes: 32 }).pipe(
   Effect.map((r) => r.text.pipe(Output.map((t) => Redacted.make(`vt_${Redacted.value(t)}`)))),
@@ -89,6 +96,8 @@ const local = Effect.gen(function* () {
   const httpsPort = Number(process.env.VITRINE_TAILNET_PORT ?? 8446);
   const dataDir = process.env.VITRINE_DATA_DIR ?? join(homedir(), ".local/share/vitrine");
   const logDir = join(homedir(), "Library/Logs/vitrine");
+  privateDir(dataDir);
+  privateDir(logDir);
   const host = process.env.VITRINE_TAILNET_HOST ?? (yield* Effect.orDie(dnsName()));
   const appOrigin = `https://${host}:${httpsPort}`;
 

@@ -8,7 +8,7 @@
  * bundle hash) therefore restarts the service. Delete boots the job out and
  * removes the plist; logs and any state the program writes are left alone.
  */
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import * as Provider from "alchemy/Provider";
@@ -209,6 +209,14 @@ export const LaunchdServiceProvider = () =>
           rmSync(output.plistPath, { force: true });
         }
 
+        // Logs can carry request details: owner-only, created before launchd opens them; existing ones tightened.
+        for (const p of [news.stdoutPath, news.stderrPath]) {
+          if (!p) continue;
+          mkdirSync(dirname(p), { recursive: true, mode: 0o700 });
+          closeSync(openSync(p, "a", 0o600));
+          chmodSync(p, 0o600);
+        }
+
         const desired = renderPlist(news);
         const current = existsSync(plistPath) ? readFileSync(plistPath, "utf8") : undefined;
         const loaded = (yield* printJob(target)) !== undefined;
@@ -217,9 +225,7 @@ export const LaunchdServiceProvider = () =>
           yield* session.note(loaded ? `restarting ${target}` : `starting ${target}`);
           yield* bootout(target);
           if (news.port !== undefined) yield* assertPortFree(news.port);
-          for (const p of [news.stdoutPath, news.stderrPath, news.workingDirectory]) {
-            if (p) mkdirSync(p === news.workingDirectory ? p : dirname(p), { recursive: true });
-          }
+          if (news.workingDirectory) mkdirSync(news.workingDirectory, { recursive: true });
           mkdirSync(dirname(plistPath), { recursive: true });
           writeFileSync(plistPath, desired, { mode: 0o600 });
           chmodSync(plistPath, 0o600);
