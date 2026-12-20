@@ -5,6 +5,9 @@ type Files = Record<string, Uint8Array>;
 interface Ver { id: string; parent_version: string | null; label: string | null; created_at: string; files: Files }
 interface Art { id: string; title: string; icon: string | null; visibility: string; live_version: string; versions: Ver[]; deleted: boolean; kv: Map<string, unknown> }
 
+/** Public origin the mock reports in URLs; deliberately different from the API URL clients call. */
+export const MOCK_PUBLIC_ORIGIN = "https://vitrine.public.example";
+
 export const MOCK_TOKEN = "vt_mocktoken";
 
 export function startMockServer() {
@@ -22,12 +25,19 @@ export function startMockServer() {
   const meta = (files: Files) =>
     Object.fromEntries(Object.entries(files).map(([p, b]) => [p, { sha256: "x", size: b.byteLength, content_type: "text/html" }]));
   const pub = (a: Art) => ({ id: a.id, title: a.title, icon: a.icon, owner: "agent", visibility: a.visibility, live_version: a.live_version, created_at: now(), updated_at: now(), deleted_at: null });
-  const envelope = (a: Art, origin: string) => {
+  const urls = (a: Art) => ({
+    viewer: `${MOCK_PUBLIC_ORIGIN}/v/${a.id}`,
+    live: `${MOCK_PUBLIC_ORIGIN}/a/${a.id}/live/`,
+    version: `${MOCK_PUBLIC_ORIGIN}/a/${a.id}/${a.live_version}/`,
+  });
+  // Compact write response like the real server: urls once at the top level, manifest only with ?verbose=1.
+  const envelope = (a: Art, verbose: boolean) => {
     const v = a.versions.find((x) => x.id === a.live_version)!;
+    const base = { id: v.id, artifact_id: a.id, parent_version: v.parent_version, label: v.label, created_at: v.created_at };
     return {
       artifact: pub(a),
-      version: { id: v.id, artifact_id: a.id, parent_version: v.parent_version, label: v.label, created_at: v.created_at, files: meta(v.files) },
-      urls: { viewer: `${origin}/v/${a.id}`, raw: `${origin}/a/${a.id}/live/index.html` },
+      version: verbose ? { ...base, files: meta(v.files) } : { ...base, file_count: Object.keys(v.files).length },
+      urls: urls(a),
     };
   };
   const newVersion = (a: Art | null, files: Files, label?: string): Ver => ({
@@ -42,7 +52,7 @@ export function startMockServer() {
     port: 0,
     async fetch(req) {
       const url = new URL(req.url);
-      const origin = url.origin;
+      const verbose = url.searchParams.get("verbose") === "1";
       const p = url.pathname.replace(/^\/api\/v1/, "");
       if (p === "/guide") return new Response(`# Guide${url.searchParams.get("topic") ? ` (${url.searchParams.get("topic")})` : ""}\nRules.`, { headers: { "content-type": "text/markdown" } });
       if (req.headers.get("authorization") !== `Bearer ${MOCK_TOKEN}`) return err(401, "unauthorized", "bad token");
@@ -64,7 +74,7 @@ export function startMockServer() {
         a.versions.push(v);
         a.live_version = v.id;
         arts.set(id, a);
-        return json(envelope(a, origin), 201);
+        return json(envelope(a, verbose), 201);
       }
       const a = arts.get(seg[1]!);
       if (!a || a.deleted) return err(404, "not_found", "no such artifact");
@@ -72,18 +82,18 @@ export function startMockServer() {
       const checkBase = (b: string) => (b !== a.live_version ? err(409, "conflict", "base_version is not live", { live_version: a.live_version }) : null);
       const sub = seg[2];
       if (!sub) {
-        if (req.method === "GET") return json({ ...pub(a), urls: envelope(a, origin).urls });
+        if (req.method === "GET") return json({ ...pub(a), urls: urls(a) });
         if (req.method === "DELETE") {
           a.deleted = true;
           return json({ ok: true });
         }
         if (req.method === "PATCH") {
-          const c = checkBase(body.base_version);
+          const c = body.base_version === undefined ? null : checkBase(body.base_version);
           if (c) return c;
           if (body.visibility) a.visibility = body.visibility;
           if (body.title) a.title = body.title;
           if (body.icon) a.icon = body.icon;
-          return json(envelope(a, origin));
+          return json({ ...pub(a), urls: urls(a) });
         }
       }
       if (sub === "versions" && req.method === "GET") {
@@ -98,7 +108,7 @@ export function startMockServer() {
         a.versions.push(v);
         a.live_version = v.id;
         if (body.title) a.title = body.title;
-        return json(envelope(a, origin), 201);
+        return json(envelope(a, verbose), 201);
       }
       if (sub === "edits" && req.method === "POST") {
         const c = checkBase(body.base_version);
@@ -113,17 +123,17 @@ export function startMockServer() {
         const v = newVersion(a, { ...live().files, [path]: new TextEncoder().encode(text) });
         a.versions.push(v);
         a.live_version = v.id;
-        return json(envelope(a, origin), 201);
+        return json(envelope(a, verbose), 201);
       }
       if (sub === "rollback" && req.method === "POST") {
-        const c = checkBase(body.base_version);
+        const c = body.base_version === undefined ? null : checkBase(body.base_version);
         if (c) return c;
         const target = a.versions.find((v) => v.id === body.version);
         if (!target) return err(404, "not_found", "no such version");
         const v = newVersion(a, target.files, `rollback to ${target.id}`);
         a.versions.push(v);
         a.live_version = v.id;
-        return json(envelope(a, origin));
+        return json(envelope(a, verbose));
       }
       if (sub === "files") {
         const vid = url.searchParams.get("version") ?? a.live_version;
@@ -136,22 +146,31 @@ export function startMockServer() {
         return new Response(bytes as Uint8Array<ArrayBuffer>);
       }
       if (sub === "kv") {
+        const scope = url.searchParams.get("scope") ?? "shared";
+        if (scope !== "shared" && scope !== "user") return err(400, "invalid_request", "bad scope");
+        const ns = (k: string) => `${scope}:${k}`;
         const key = seg[3];
         if (!key && req.method === "GET") {
-          const prefix = url.searchParams.get("prefix") ?? "";
-          return json({ keys: [...a.kv.keys()].filter((k) => k.startsWith(prefix)).map((key) => ({ key })) });
+          const prefix = ns(url.searchParams.get("prefix") ?? "");
+          return json({ scope, keys: [...a.kv.keys()].filter((k) => k.startsWith(prefix)).map((k) => ({ key: k.slice(scope.length + 1) })) });
         }
         if (key && req.method === "PUT") {
           if (!body || !("value" in body)) return err(400, "bad_request", 'body must be {"value": ...}');
-          a.kv.set(key, body.value);
-          return json({ key, value: body.value });
+          a.kv.set(ns(key), body.value);
+          return json({ key, scope, value: body.value });
+        }
+        if (key && req.method === "POST") {
+          if (body?.op !== "incr") return err(400, "invalid_request", "op must be incr");
+          const cur = a.kv.get(ns(key)) ?? 0;
+          if (typeof cur !== "number") return err(409, "not_a_number", "not a number");
+          a.kv.set(ns(key), cur + (body.delta ?? 1));
+          return json({ key, scope, value: a.kv.get(ns(key)) });
         }
         if (key && req.method === "GET") {
-          return a.kv.has(key) ? json({ key, value: a.kv.get(key) }) : err(404, "not_found", "no such key");
+          return a.kv.has(ns(key)) ? json({ key, scope, value: a.kv.get(ns(key)) }) : err(404, "not_found", "no such key");
         }
         if (key && req.method === "DELETE") {
-          a.kv.delete(key);
-          return json({ ok: true });
+          return json({ deleted: a.kv.delete(ns(key)), key, scope });
         }
       }
       return err(404, "not_found", "no route");

@@ -1,6 +1,6 @@
 // Tolerant readers for response envelopes. The spec fixes field names but not
 // every envelope (e.g. list endpoints may return a bare array or {items}).
-import type { Artifact, PublishResponse, Urls, Version } from "./types";
+import type { Artifact, Urls, Version } from "./types";
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -45,16 +45,13 @@ export function versionOf(res: unknown): Version | undefined {
   return undefined;
 }
 
-/** URLs from the response, falling back to the URL layout in SPEC ("URLs"). */
-export function urlsOf(res: unknown, appOrigin: string): Required<Pick<Urls, "viewer" | "raw">> & Urls {
-  const r = (isObj(res) ? res : {}) as PublishResponse;
+/**
+ * Server-provided URLs: top-level `urls` (write responses) or the artifact's own `urls` (GET).
+ * Never synthesized: the server's public origin may differ from the API URL the client called.
+ */
+export function urlsOf(res: unknown): Urls {
+  if (!isObj(res)) return {};
+  if (isObj(res.urls)) return res.urls as Urls;
   const art = artifactOf(res);
-  const given: Urls = { ...(art?.urls ?? {}), ...(isObj(r.urls) ? r.urls : {}) };
-  const origin = appOrigin.replace(/\/+$/, "");
-  const id = art?.id ?? "";
-  return {
-    ...given,
-    viewer: given.viewer ?? `${origin}/v/${id}`,
-    raw: given.raw ?? `${origin}/a/${id}/live/index.html`,
-  };
+  return isObj(art?.urls) ? (art.urls as Urls) : {};
 }

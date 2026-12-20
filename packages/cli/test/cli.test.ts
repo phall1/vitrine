@@ -2,7 +2,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { MOCK_TOKEN, startMockServer } from "./mock-server";
+import { MOCK_PUBLIC_ORIGIN, MOCK_TOKEN, startMockServer } from "./mock-server";
 import { inProcessRunner, processRunner, tmp } from "./helpers";
 import { fullFlow } from "./flow";
 import { configPath, readConfig } from "../src/config";
@@ -86,5 +86,64 @@ describe("cli against mock server", () => {
     const r = await inProcessRunner(env)(["token", "create", "ci-bot"]);
     expect(r.code).toBe(0);
     expect(r.stdout).toContain("vt_new");
+  });
+
+  test("prints server-provided URLs (public origin), never ones built from --url", async () => {
+    const cli = inProcessRunner(env);
+    const dir = tmp();
+    writeFileSync(join(dir, "index.html"), "<h1>a</h1>");
+    const c = await cli(["publish", dir]);
+    expect(c.code).toBe(0);
+    const id = /\(([0-9a-f-]{36})\)/.exec(c.stdout)![1]!;
+    expect(c.stdout).toContain(`viewer:  ${MOCK_PUBLIC_ORIGIN}/v/${id}`);
+    expect(c.stdout).toContain(`raw:     ${MOCK_PUBLIC_ORIGIN}/a/${id}/live/`);
+    const outputs = [c, await cli(["get", id]), await cli(["share", id, "unlisted"]), await cli(["rollback", id, (await cli(["get", id, "--json"])).json.live_version])];
+    for (const r of outputs) {
+      expect(r.code).toBe(0);
+      expect(r.stdout).toContain(`${MOCK_PUBLIC_ORIGIN}/v/${id}`);
+      expect(r.stdout).not.toContain(mock.url);
+    }
+  });
+
+  test("share/rollback without --base fetch the live version and say so", async () => {
+    const cli = inProcessRunner(env);
+    const dir = tmp();
+    writeFileSync(join(dir, "index.html"), "<h1>a</h1>");
+    const c = await cli(["publish", dir, "--json"]);
+    const id = c.json.artifact.id;
+    const live = c.json.version.id;
+    const sh = await cli(["share", id, "public"]);
+    expect(sh.stderr).toContain(`no --base given; using live version ${live}`);
+    const rb = await cli(["rollback", id, live, "--base", live]);
+    expect(rb.code).toBe(0);
+    expect(rb.stderr).not.toContain("no --base given");
+    expect((await cli(["share", id, "private", "--json"])).stderr).toBe("");
+  });
+
+  test("compact by default; --verbose returns the manifest", async () => {
+    const cli = inProcessRunner(env);
+    const dir = tmp();
+    writeFileSync(join(dir, "index.html"), "<h1>a</h1>");
+    const c = await cli(["publish", dir, "--json"]);
+    expect(c.json.version.file_count).toBe(1);
+    expect(c.json.version.files).toBeUndefined();
+    expect(c.json.artifact.urls).toBeUndefined();
+    const v = await cli(["edit", c.json.artifact.id, "--base", c.json.version.id, "--old", "a", "--new", "b", "--json", "--verbose"]);
+    expect(Object.keys(v.json.version.files)).toEqual(["index.html"]);
+  });
+
+  test("kv scopes and incr", async () => {
+    const cli = inProcessRunner(env);
+    const dir = tmp();
+    writeFileSync(join(dir, "index.html"), "<h1>a</h1>");
+    const id = (await cli(["publish", dir, "--json"])).json.artifact.id;
+    expect((await cli(["kv", "incr", id, "votes"])).stdout.trim()).toBe("1");
+    expect((await cli(["kv", "incr", id, "votes", "5"])).stdout.trim()).toBe("6");
+    expect((await cli(["kv", "incr", id, "votes", "x"])).code).toBe(2);
+    expect((await cli(["kv", "set", id, "pick", "red", "--scope", "user"])).code).toBe(0);
+    expect((await cli(["kv", "get", id, "pick", "--scope", "user"])).stdout.trim()).toBe("red");
+    expect((await cli(["kv", "get", id, "pick"])).code).toBe(1);
+    expect((await cli(["kv", "ls", id, "--scope", "user"])).stdout.trim()).toBe("pick");
+    expect((await cli(["kv", "ls", id, "--scope", "everyone"])).code).toBe(2);
   });
 });

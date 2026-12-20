@@ -17,9 +17,10 @@ describe("normalize", () => {
     expect(versionIdOf(env)).toBe("v2");
     expect(versionIdOf({ id: "a", live_version: "v9" })).toBe("v9");
   });
-  test("urlsOf prefers server URLs, falls back to SPEC layout", () => {
-    expect(urlsOf({ artifact: { id: "a" } }, "https://x/")).toEqual({ viewer: "https://x/v/a", raw: "https://x/a/a/live/index.html" });
-    expect(urlsOf({ artifact: { id: "a" }, urls: { viewer: "V" } }, "https://x").viewer).toBe("V");
+  test("urlsOf returns only server-provided URLs, never synthesized ones", () => {
+    expect(urlsOf({ artifact: { id: "a" } })).toEqual({});
+    expect(urlsOf({ artifact: { id: "a" }, urls: { viewer: "V" } }).viewer).toBe("V");
+    expect(urlsOf({ id: "a", urls: { viewer: "https://public/v/a" } }).viewer).toBe("https://public/v/a");
   });
 });
 
@@ -41,6 +42,18 @@ describe("client", () => {
     await c.edit("a b", { base_version: "v", edits: [] });
     expect(calls[1]!.url).toBe("https://h/api/v1/artifacts/a%20b/edits");
     expect(JSON.parse(calls[1]!.init.body as string)).toEqual({ base_version: "v", edits: [] });
+    await c.edit("a", { base_version: "v", edits: [] }, { verbose: true });
+    expect(calls[2]!.url).toBe("https://h/api/v1/artifacts/a/edits?verbose=1");
+  });
+  test("storage calls carry scope and incr sends op", async () => {
+    const { f, calls } = fake(200, { value: 2 });
+    const c = new VitrineClient({ url: "https://h", fetch: f });
+    await c.kvIncr("a", "votes/x", 2, { scope: "user" });
+    expect(calls[0]!.url).toBe("https://h/api/v1/artifacts/a/kv/votes%2Fx?scope=user");
+    expect(calls[0]!.init.method).toBe("POST");
+    expect(JSON.parse(calls[0]!.init.body as string)).toEqual({ op: "incr", delta: 2 });
+    await c.kvList("a", "p");
+    expect(calls[1]!.url).toBe("https://h/api/v1/artifacts/a/kv?prefix=p");
   });
   test("errors carry status, code and live_version", async () => {
     const { f } = fake(409, { error: "conflict", message: "stale", live_version: "v7" });

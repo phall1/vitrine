@@ -7,9 +7,17 @@ export const VISIBILITIES: readonly Visibility[] = ["private", "unlisted", "publ
 
 export type Encoding = "utf8" | "base64";
 
+/** Server-provided URLs. They use the server's public origin, which may differ from the API URL called. */
 export interface Urls {
+  /** The page to give the user. */
   viewer?: string;
-  raw?: string;
+  /** Raw content of the live version (404 for private artifacts: use preview). */
+  live?: string;
+  /** Raw content pinned to the live version. */
+  version?: string;
+  /** Signed raw content URL (owner, private artifacts, 12h). */
+  preview?: string;
+  api?: string;
   [k: string]: string | undefined;
 }
 
@@ -38,6 +46,9 @@ export interface Version {
   parent_version?: string | null;
   label?: string | null;
   created_at?: string;
+  /** Compact write responses carry file_count; verbose ones (and GET version) carry files. */
+  file_count?: number;
+  total_size?: number;
   files?: Record<string, FileMeta>;
 }
 
@@ -52,6 +63,7 @@ export interface CreateArtifactBody {
   icon?: string;
   files: FileInput[];
   label?: string;
+  visibility?: Visibility;
 }
 
 export type PublishMode = "patch" | "replace";
@@ -78,7 +90,8 @@ export interface EditBody {
 }
 
 export interface PatchArtifactBody {
-  base_version: string;
+  /** Optional (advisory): checked against live_version when given. */
+  base_version?: string;
   visibility?: Visibility;
   title?: string;
   icon?: string;
@@ -86,11 +99,12 @@ export interface PatchArtifactBody {
 
 export interface RollbackBody {
   version: string;
-  base_version: string;
+  /** Optional (advisory): checked against live_version when given. */
+  base_version?: string;
   label?: string;
 }
 
-/** Response of create / publish / edit / rollback. Spec: "Returns artifact + version + urls". */
+/** Response of create / publish / edit / rollback: `{artifact, version, urls}`, urls at the top level only. */
 export interface PublishResponse {
   artifact?: Artifact;
   version?: Version;
@@ -104,6 +118,10 @@ export interface ListArtifactsQuery {
   limit?: number;
   scope?: "public";
 }
+
+/** Storage scope: shared (one namespace per artifact) or user (the caller's own namespace). */
+export type StorageScope = "shared" | "user";
+export const STORAGE_SCOPES: readonly StorageScope[] = ["shared", "user"];
 
 export interface ApiErrorBody {
   error: string;

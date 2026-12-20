@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, resolve, sep } from "node:path";
 import {
+  STORAGE_SCOPES,
   VISIBILITIES,
   artifactOf,
   listOf,
@@ -9,6 +10,7 @@ import {
   versionIdOf,
   type Artifact,
   type PublishMode,
+  type StorageScope,
   type TextEdit,
   type Version,
   type Visibility,
@@ -39,19 +41,36 @@ async function liveVersion(ctx: Ctx, id: string): Promise<string> {
   return art.live_version;
 }
 
-function publishedSummary(ctx: Ctx, res: unknown, verb: string, id?: string): string {
+/**
+ * --base for share/rollback is advisory: when given the server checks it; when omitted the CLI
+ * fetches the live version so the change still can't race an unseen publish, and says so.
+ */
+async function advisoryBase(ctx: Ctx, v: ParsedValues, id: string): Promise<string> {
+  const given = str(v.base);
+  if (given) return given;
+  const live = await liveVersion(ctx, id);
+  if (!ctx.json) ctx.io.stderr(`note: no --base given; using live version ${live} fetched from the server\n`);
+  return live;
+}
+
+/** URL lines exactly as the server returned them (its public origin may differ from --url). */
+function urlLines(res: unknown, pad = 9): string[] {
+  const urls = urlsOf(res);
+  const raw = urls.preview ?? urls.live;
+  return [
+    urls.viewer ? `${"viewer:".padEnd(pad)}${urls.viewer}` : undefined,
+    raw ? `${(urls.preview ? "preview:" : "raw:").padEnd(pad)}${raw}` : undefined,
+  ].filter((l): l is string => !!l);
+}
+
+function publishedSummary(res: unknown, verb: string, id?: string): string {
   const art = artifactOf(res);
   const aid = art?.id ?? id ?? "?";
   const ver = versionIdOf(res) ?? "?";
-  const urls = urlsOf(art ? res : { artifact: { id: aid } }, ctx.client().origin);
-  const lines = [
-    `${verb} ${art?.title ? `"${art.title}" ` : ""}(${aid})`,
-    `version: ${ver} (live)`,
-    `viewer:  ${urls.viewer}`,
-    `raw:     ${urls.raw}`,
-  ];
-  return lines.join("\n");
+  return [`${verb} ${art?.title ? `"${art.title}" ` : ""}(${aid})`, `version: ${ver} (live)`, ...urlLines(res)].join("\n");
 }
+
+const verboseOption = { type: "boolean", desc: "Include the full file manifest (sha256, sizes) in --json output" } as const;
 
 function requireBase(v: ParsedValues, id: string): string {
   const base = str(v.base);
@@ -185,6 +204,7 @@ const publish: CommandDef = {
     mode: { type: "string", value: "MODE", desc: "patch | replace (only with --id)" },
     path: { type: "string", value: "PATH", desc: "Single-file publish: path inside the artifact (default index.html for .html)" },
     remove: { type: "string", multiple: true, value: "PATH", desc: "Delete this path in the new version (with --id)" },
+    verbose: verboseOption,
   },
   examples: [
     "vitrine publish ./report.html --title 'Q3 report'",
@@ -208,16 +228,19 @@ const publish: CommandDef = {
           coll.kind === "dir" ? "Add index.html to the directory." : "Publish an .html file, or pass --path index.html.",
         );
       }
-      const res = await client.createArtifact({
-        title: str(v.title) ?? defaultTitle(target!, coll),
-        icon: str(v.icon),
-        label: str(v.label),
-        files: coll.files.map(({ path, content, encoding }) => ({ path, content, encoding })),
-      });
+      const res = await client.createArtifact(
+        {
+          title: str(v.title) ?? defaultTitle(target!, coll),
+          icon: str(v.icon),
+          label: str(v.label),
+          files: coll.files.map(({ path, content, encoding }) => ({ path, content, encoding })),
+        },
+        { verbose: v.verbose === true },
+      );
       const art = artifactOf(res);
       ctx.result(res, () =>
         [
-          publishedSummary(ctx, res, "Created"),
+          publishedSummary(res, "Created"),
           `files:   ${coll.files.length} (${coll.totalBytes} bytes)`,
           `Next update: vitrine publish ${target} --id ${art?.id ?? "<id>"} --base ${versionIdOf(res) ?? "<version>"}`,
         ].join("\n"),
@@ -232,14 +255,18 @@ const publish: CommandDef = {
     if (mode !== "patch" && mode !== "replace") throw new UsageError("--mode must be patch or replace");
     if (mode === "replace" && !hasIndex) throw new UsageError("--mode replace needs index.html in the upload");
     const remove = strs(v.remove);
-    let res: unknown = await client.publishVersion(id, {
-      base_version: base,
-      mode,
-      files: coll.files.map(({ path, content, encoding }) => ({ path, content, encoding })),
-      ...(remove.length ? { remove } : {}),
-      ...(str(v.title) ? { title: str(v.title) } : {}),
-      ...(str(v.label) ? { label: str(v.label) } : {}),
-    });
+    const res: unknown = await client.publishVersion(
+      id,
+      {
+        base_version: base,
+        mode,
+        files: coll.files.map(({ path, content, encoding }) => ({ path, content, encoding })),
+        ...(remove.length ? { remove } : {}),
+        ...(str(v.title) ? { title: str(v.title) } : {}),
+        ...(str(v.label) ? { label: str(v.label) } : {}),
+      },
+      { verbose: v.verbose === true },
+    );
     const icon = str(v.icon);
     const newVersion = versionIdOf(res);
     if (icon && newVersion) {
@@ -247,7 +274,7 @@ const publish: CommandDef = {
     }
     ctx.result(res, () =>
       [
-        publishedSummary(ctx, res, "Published", id),
+        publishedSummary(res, "Published", id),
         `mode:    ${mode}, ${coll.files.length} file(s) uploaded${remove.length ? `, ${remove.length} removed` : ""}`,
         `Next update: vitrine publish ${target} --id ${id} --base ${newVersion ?? "<version>"}`,
       ].join("\n"),
@@ -273,6 +300,7 @@ const edit: CommandDef = {
     edits: { type: "string", value: "FILE", desc: "JSON edits file, or - for stdin" },
     path: { type: "string", value: "PATH", desc: "File to edit (default index.html)" },
     label: { type: "string", value: "LABEL", desc: "Short label for the new version" },
+    verbose: verboseOption,
   },
   examples: [
     "vitrine edit 3f2c... --base v_01J... --old '<h1>Draft</h1>' --new '<h1>Final</h1>'",
@@ -304,15 +332,19 @@ const edit: CommandDef = {
     if (!base) base = requireBase(v, id!);
     ctx.baseVersion = base;
     ctx.conflictHint = `Re-read the file (vitrine cat ${id}${path ? ` ${path}` : ""}), check your old text still matches, retry with --base <live_version>`;
-    const res = await ctx.client().edit(id!, {
-      base_version: base,
-      ...(path ? { path } : {}),
-      ...(str(v.label) ? { label: str(v.label) } : {}),
-      edits,
-    });
+    const res = await ctx.client().edit(
+      id!,
+      {
+        base_version: base,
+        ...(path ? { path } : {}),
+        ...(str(v.label) ? { label: str(v.label) } : {}),
+        edits,
+      },
+      { verbose: v.verbose === true },
+    );
     ctx.result(res, () =>
       [
-        publishedSummary(ctx, res, `Applied ${edits.length} edit(s) to`, id),
+        publishedSummary(res, `Applied ${edits.length} edit(s) to`, id),
         `Next edit: vitrine edit ${id} --base ${versionIdOf(res) ?? "<version>"} ...`,
       ].join("\n"),
     );
@@ -359,10 +391,8 @@ const get: CommandDef = {
   options: {},
   args: [1, 1],
   async run(ctx, [id], _v) {
-    const client = ctx.client();
-    const res = await client.getArtifact(id!);
+    const res = await ctx.client().getArtifact(id!);
     const a = artifactOf(res) ?? (res as Artifact);
-    const urls = urlsOf(res, client.origin);
     ctx.result(res, () =>
       [
         `id:           ${a.id}`,
@@ -373,8 +403,7 @@ const get: CommandDef = {
         a.owner ? `owner:        ${a.owner}` : undefined,
         a.created_at ? `created_at:   ${a.created_at}` : undefined,
         a.updated_at ? `updated_at:   ${a.updated_at}` : undefined,
-        `viewer:       ${urls.viewer}`,
-        `raw:          ${urls.raw}`,
+        ...urlLines(res, 14),
       ]
         .filter(Boolean)
         .join("\n"),
@@ -446,7 +475,7 @@ const share: CommandDef = {
   usage: "vitrine share <id> private|unlisted|public [--base VERSION]",
   description:
     "private: only you. unlisted: anyone with the link. public: anyone, and listed in /explore.\n" +
-    "--base defaults to the current live version.",
+    "--base is optional (advisory): when omitted the CLI fetches the live version and says so on stderr.",
   options: { base: { type: "string", value: "VERSION", desc: "Expected live version (default: fetched)" } },
   args: [2, 2],
   async run(ctx, [id, vis], v) {
@@ -454,12 +483,10 @@ const share: CommandDef = {
       throw new UsageError(`visibility must be one of: ${VISIBILITIES.join(", ")}`);
     }
     ctx.artifactId = id;
-    const client = ctx.client();
-    const base = str(v.base) ?? (await liveVersion(ctx, id!));
+    const base = await advisoryBase(ctx, v, id!);
     ctx.baseVersion = base;
-    const res = await client.patchArtifact(id!, { visibility: vis as Visibility, base_version: base });
-    const urls = urlsOf(artifactOf(res) ? res : { artifact: { id } }, client.origin);
-    ctx.result(res, () => `${id} is now ${vis}\nviewer: ${urls.viewer}`);
+    const res = await ctx.client().patchArtifact(id!, { visibility: vis as Visibility, base_version: base });
+    ctx.result(res, () => [`${id} is now ${vis}`, ...urlLines(res)].join("\n"));
   },
 };
 
@@ -489,15 +516,20 @@ const rollback: CommandDef = {
   name: "rollback",
   summary: "Make an earlier version live again",
   usage: "vitrine rollback <id> <version> [--base VERSION]",
-  description: "--base defaults to the current live version. Exits 3 if the live version changed meanwhile.",
-  options: { base: { type: "string", value: "VERSION", desc: "Expected live version (default: fetched)" } },
+  description:
+    "--base is optional (advisory): when omitted the CLI fetches the live version and says so on stderr.\n" +
+    "Exits 3 if the live version changed meanwhile.",
+  options: {
+    base: { type: "string", value: "VERSION", desc: "Expected live version (default: fetched)" },
+    verbose: verboseOption,
+  },
   args: [2, 2],
   async run(ctx, [id, version], v) {
     ctx.artifactId = id;
-    const base = str(v.base) ?? (await liveVersion(ctx, id!));
+    const base = await advisoryBase(ctx, v, id!);
     ctx.baseVersion = base;
-    const res = await ctx.client().rollback(id!, { version: version!, base_version: base });
-    ctx.result(res, () => publishedSummary(ctx, res, `Rolled back to ${version}:`, id));
+    const res = await ctx.client().rollback(id!, { version: version!, base_version: base }, { verbose: v.verbose === true });
+    ctx.result(res, () => publishedSummary(res, `Rolled back to ${version}:`, id));
   },
 };
 
@@ -545,29 +577,43 @@ const token: CommandDef = {
 
 const kv: CommandDef = {
   name: "kv",
-  summary: "Per-artifact key/value storage: kv ls|get|set|rm",
-  usage: "vitrine kv ls <id> [--prefix P] | kv get <id> <key> | kv set <id> <key> <value> | kv rm <id> <key>",
+  summary: "Artifact storage: kv ls|get|set|incr|rm [--scope shared|user]",
+  usage:
+    "vitrine kv ls <id> [--prefix P] | kv get <id> <key> | kv set <id> <key> <value> | kv incr <id> <key> [delta] | kv rm <id> <key>",
   description:
-    "The same store artifacts reach via window.vitrine.storage. Values are JSON (≤64 KiB);\n" +
-    "`kv set` parses <value> as JSON and falls back to a plain string (use --string to force a string,\n" +
-    "or --file FILE / --file - to read the value).",
+    "The same store pages reach via window.vitrine.storage. --scope shared (default) is one namespace per\n" +
+    "artifact; --scope user is your own namespace. Values are JSON (≤64 KiB); `kv set` parses <value> as\n" +
+    "JSON and falls back to a plain string (use --string to force a string, or --file FILE / --file - to read\n" +
+    "the value). `kv incr` atomically adds delta (default 1; a missing key starts at 0) and prints the new value.",
   options: {
+    scope: { type: "string", value: "SCOPE", desc: "shared (default) or user" },
     prefix: { type: "string", value: "P", desc: "kv ls: only keys with this prefix" },
     string: { type: "boolean", desc: "kv set: store the value as a string, never parse JSON" },
     file: { type: "string", value: "FILE", desc: "kv set: read the value from a file (- for stdin)" },
   },
-  examples: ["vitrine kv set 3f2c... high_score 42", "vitrine kv get 3f2c... high_score", "vitrine kv ls 3f2c... --prefix user:"],
+  examples: [
+    "vitrine kv set 3f2c... high_score 42",
+    "vitrine kv get 3f2c... high_score",
+    "vitrine kv incr 3f2c... votes/option-a",
+    "vitrine kv ls 3f2c... --prefix votes/",
+    "vitrine kv set 3f2c... draft '{\"x\":1}' --scope user",
+  ],
   args: [2, 4],
   async run(ctx, [sub, id, key, value], v) {
+    const scopeArg = str(v.scope);
+    if (scopeArg !== undefined && !STORAGE_SCOPES.includes(scopeArg as StorageScope)) {
+      throw new UsageError(`--scope must be one of: ${STORAGE_SCOPES.join(", ")}`);
+    }
+    const opts = { scope: scopeArg as StorageScope | undefined };
     const client = ctx.client();
-    const need = (n: number) => {
-      const got = [id, key, value].filter((x) => x !== undefined).length;
-      if (got !== n) throw new UsageError(`kv ${sub}: wrong number of arguments`, `Usage: ${kv.usage}`);
+    const count = [id, key, value].filter((x) => x !== undefined).length;
+    const need = (min: number, max = min) => {
+      if (count < min || count > max) throw new UsageError(`kv ${sub}: wrong number of arguments`, `Usage: ${kv.usage}`);
     };
     switch (sub) {
       case "ls": {
         need(1);
-        const res = await client.kvList(id!, str(v.prefix));
+        const res = await client.kvList(id!, str(v.prefix), opts);
         const items = listOf<{ key: string; updated_at?: string } | string>(res, "keys");
         ctx.result(res, () =>
           items.length ? items.map((k) => (typeof k === "string" ? k : k.key)).join("\n") : "No keys.",
@@ -576,7 +622,7 @@ const kv: CommandDef = {
       }
       case "get": {
         need(2);
-        const res = await client.kvGet(id!, key!);
+        const res = await client.kvGet(id!, key!, opts);
         const val = res && typeof res === "object" && "value" in res ? (res as { value: unknown }).value : res;
         ctx.result(res, () => (typeof val === "string" ? val : JSON.stringify(val, null, 2)));
         return;
@@ -593,13 +639,21 @@ const kv: CommandDef = {
             parsed = rawValue;
           }
         }
-        const res = await client.kvSet(id!, key!, parsed);
+        const res = await client.kvSet(id!, key!, parsed, opts);
         ctx.result(res ?? { ok: true, key, value: parsed }, () => `Set ${key}`);
+        return;
+      }
+      case "incr": {
+        need(2, 3);
+        const delta = value === undefined ? 1 : Number(value);
+        if (!Number.isFinite(delta)) throw new UsageError("kv incr: delta must be a number");
+        const res = await client.kvIncr(id!, key!, delta, opts);
+        ctx.result(res, () => String(res.value));
         return;
       }
       case "rm": {
         need(2);
-        const res = await client.kvDelete(id!, key!);
+        const res = await client.kvDelete(id!, key!, opts);
         ctx.result(res ?? { ok: true, key, deleted: true }, () => `Deleted ${key}`);
         return;
       }

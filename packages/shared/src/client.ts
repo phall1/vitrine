@@ -10,7 +10,17 @@ import type {
   PublishResponse,
   PublishVersionBody,
   RollbackBody,
+  StorageScope,
 } from "./types";
+
+/** `verbose: true` asks write endpoints for the full file manifest. */
+export interface WriteOptions {
+  verbose?: boolean;
+}
+export interface ScopeOptions {
+  scope?: StorageScope;
+}
+const vq = (o?: WriteOptions) => (o?.verbose ? { verbose: 1 } : undefined);
 
 export class VitrineApiError extends Error {
   readonly status: number;
@@ -101,8 +111,8 @@ export class VitrineClient {
   listArtifacts(q: ListArtifactsQuery = {}) {
     return this.json("GET", "/artifacts", { query: { ...q } });
   }
-  createArtifact(body: CreateArtifactBody) {
-    return this.json<PublishResponse>("POST", "/artifacts", { body });
+  createArtifact(body: CreateArtifactBody, opts?: WriteOptions) {
+    return this.json<PublishResponse>("POST", "/artifacts", { body, query: vq(opts) });
   }
   getArtifact(id: string) {
     return this.json<Artifact & Record<string, unknown>>("GET", `/artifacts/${enc(id)}`);
@@ -116,38 +126,46 @@ export class VitrineClient {
     const res = await this.raw("GET", `/artifacts/${enc(id)}/files/${p}`, { query: { version } });
     return new Uint8Array(await res.arrayBuffer());
   }
-  publishVersion(id: string, body: PublishVersionBody) {
-    return this.json<PublishResponse>("POST", `/artifacts/${enc(id)}/versions`, { body });
+  publishVersion(id: string, body: PublishVersionBody, opts?: WriteOptions) {
+    return this.json<PublishResponse>("POST", `/artifacts/${enc(id)}/versions`, { body, query: vq(opts) });
   }
-  edit(id: string, body: EditBody) {
-    return this.json<PublishResponse>("POST", `/artifacts/${enc(id)}/edits`, { body });
+  edit(id: string, body: EditBody, opts?: WriteOptions) {
+    return this.json<PublishResponse>("POST", `/artifacts/${enc(id)}/edits`, { body, query: vq(opts) });
   }
   listVersions(id: string) {
     return this.json("GET", `/artifacts/${enc(id)}/versions`);
   }
-  rollback(id: string, body: RollbackBody) {
-    return this.json<PublishResponse>("POST", `/artifacts/${enc(id)}/rollback`, { body });
+  rollback(id: string, body: RollbackBody, opts?: WriteOptions) {
+    return this.json<PublishResponse>("POST", `/artifacts/${enc(id)}/rollback`, { body, query: vq(opts) });
   }
+  /** Returns the updated artifact (with its urls). */
   patchArtifact(id: string, body: PatchArtifactBody) {
-    return this.json<PublishResponse>("PATCH", `/artifacts/${enc(id)}`, { body });
+    return this.json<Artifact & Record<string, unknown>>("PATCH", `/artifacts/${enc(id)}`, { body });
   }
   deleteArtifact(id: string) {
     return this.json("DELETE", `/artifacts/${enc(id)}`);
   }
 
-  // ---- kv ----
-  kvGet(id: string, key: string) {
-    return this.json("GET", `/artifacts/${enc(id)}/kv/${enc(key)}`);
+  // ---- storage (kv); scope defaults to "shared" on the server ----
+  kvGet(id: string, key: string, opts?: ScopeOptions) {
+    return this.json("GET", `/artifacts/${enc(id)}/kv/${enc(key)}`, { query: { scope: opts?.scope } });
   }
-  /** Body is `{value}` (SPEC leaves the PUT body open; the reference server requires this envelope). */
-  kvSet(id: string, key: string, value: unknown) {
-    return this.json("PUT", `/artifacts/${enc(id)}/kv/${enc(key)}`, { body: { value } });
+  /** Body is `{value}`. */
+  kvSet(id: string, key: string, value: unknown, opts?: ScopeOptions) {
+    return this.json("PUT", `/artifacts/${enc(id)}/kv/${enc(key)}`, { body: { value }, query: { scope: opts?.scope } });
   }
-  kvDelete(id: string, key: string) {
-    return this.json("DELETE", `/artifacts/${enc(id)}/kv/${enc(key)}`);
+  /** Atomic add; a missing key starts at 0. Returns `{key, scope, value, updated_at}`. */
+  kvIncr(id: string, key: string, delta = 1, opts?: ScopeOptions) {
+    return this.json<{ key: string; value: number }>("POST", `/artifacts/${enc(id)}/kv/${enc(key)}`, {
+      body: { op: "incr", delta },
+      query: { scope: opts?.scope },
+    });
   }
-  kvList(id: string, prefix?: string) {
-    return this.json("GET", `/artifacts/${enc(id)}/kv`, { query: { prefix } });
+  kvDelete(id: string, key: string, opts?: ScopeOptions) {
+    return this.json("DELETE", `/artifacts/${enc(id)}/kv/${enc(key)}`, { query: { scope: opts?.scope } });
+  }
+  kvList(id: string, prefix?: string, opts?: ScopeOptions) {
+    return this.json("GET", `/artifacts/${enc(id)}/kv`, { query: { prefix, scope: opts?.scope } });
   }
 
   // ---- misc ----
