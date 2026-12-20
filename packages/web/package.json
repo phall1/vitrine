@@ -1,0 +1,17 @@
+{
+  "name": "@vitrine/web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "vitrine front end: landing/install page and the /app single-page app. Framework-free, built to static files, replaceable as a whole (e.g. by a Rune build).",
+  "scripts": {
+    "build": "bun build.ts",
+    "dev": "bun build.ts --watch",
+    "typecheck": "bun ../server/node_modules/.bin/tsc -p tsconfig.json --noEmit",
+    "deploy:demo": "bun build.ts && node ../server/node_modules/wrangler/bin/wrangler.js deploy --config wrangler.jsonc"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "typescript": "^5.9.3"
+  }
+}

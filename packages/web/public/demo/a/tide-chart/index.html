@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tide Chart</title>
+<style>
+  :root{
+    --ink:#e9e3d2; --muted:#93a7a3; --sea:#0b2229; --sea-2:#10323b; --line:rgba(233,227,210,.14);
+    --foam:#7fd4c1; --brass:#e0b46a; --coral:#ff8a5c;
+    --serif:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,serif;
+    --mono:ui-monospace,"SF Mono","JetBrains Mono",Menlo,Consolas,monospace;
+  }
+  *{box-sizing:border-box} html,body{margin:0;height:100%}
+  body{
+    background:
+      radial-gradient(120% 90% at 80% -10%,#1c4a55 0%,transparent 55%),
+      radial-gradient(90% 70% at -10% 110%,#13343c 0%,transparent 60%),
+      var(--sea);
+    color:var(--ink); font-family:var(--serif);
+    display:flex; flex-direction:column; min-height:100%;
+    padding:clamp(18px,4vw,44px); gap:clamp(12px,2.4vw,26px);
+    overflow:hidden; position:relative;
+  }
+  body::after{
+    content:""; position:absolute; inset:0; pointer-events:none; opacity:.16; mix-blend-mode:overlay;
+    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23n)' opacity='.5'/%3E%3C/svg%3E");
+  }
+  header{display:flex; align-items:flex-end; justify-content:space-between; gap:16px; flex-wrap:wrap; position:relative; z-index:1}
+  .eyebrow{font:10.5px/1 var(--mono); letter-spacing:.2em; text-transform:uppercase; color:var(--foam); margin:0 0 10px}
+  h1{margin:0; font-weight:400; font-style:italic; font-size:clamp(30px,5vw,56px); line-height:.95; letter-spacing:-.02em}
+  h1 b{font-style:normal; font-weight:400; color:var(--brass)}
+  .place{text-align:right; font:11px/1.7 var(--mono); letter-spacing:.12em; text-transform:uppercase; color:var(--muted)}
+  .place strong{display:block; color:var(--ink); font-weight:500; letter-spacing:.16em}
+  .chart{position:relative; z-index:1; flex:1 1 auto; min-height:180px; border:1px solid var(--line); border-radius:14px;
+    background:linear-gradient(180deg,rgba(127,212,193,.07),rgba(127,212,193,.01)); overflow:hidden}
+  .chart svg{position:absolute; inset:0; width:100%; height:100%; display:block}
+  .chart .axis-label{font:9.5px var(--mono); fill:var(--muted); letter-spacing:.08em}
+  .path-line{fill:none; stroke:var(--foam); stroke-width:2.2; stroke-linecap:round; stroke-linejoin:round;
+    filter:drop-shadow(0 0 10px rgba(127,212,193,.35));
+    stroke-dasharray:2200; stroke-dashoffset:2200; animation:draw 2.4s cubic-bezier(.3,.7,.2,1) .15s forwards}
+  .path-fill{fill:url(#tideFill); opacity:0; animation:fadeIn 1.6s ease .9s forwards}
+  .path-now{stroke:var(--coral); stroke-width:1.4; stroke-dasharray:3 5; opacity:0; animation:fadeIn .8s ease 1.9s forwards}
+  .dot-now{fill:var(--coral); opacity:0; animation:pop .6s cubic-bezier(.2,1.4,.4,1) 1.9s forwards}
+  .ring-now{fill:none; stroke:var(--coral); stroke-width:1.2; opacity:0; animation:ripple 2.8s ease-out 2.1s infinite}
+  .peak{fill:var(--brass); opacity:0; animation:fadeIn .6s ease 1.6s forwards}
+  .peak-label{font:10px var(--mono); fill:var(--brass); letter-spacing:.06em; opacity:0; animation:fadeIn .6s ease 1.6s forwards}
+  .waves rect{fill:rgba(127,212,193,.08)}
+  @keyframes draw{to{stroke-dashoffset:0}}
+  @keyframes fadeIn{to{opacity:1}}
+  @keyframes pop{from{opacity:0; transform:scale(0)} to{opacity:1; transform:scale(1)}}
+  @keyframes ripple{0%{r:5; opacity:.8} 100%{r:22; opacity:0}}
+  .stats{position:relative; z-index:1; display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:1px; background:var(--line);
+    border:1px solid var(--line); border-radius:14px; overflow:hidden}
+  .stat{background:rgba(11,34,41,.86); padding:clamp(10px,1.6vw,18px); display:flex; flex-direction:column; gap:5px; min-width:0}
+  .stat .k{font:9.5px var(--mono); letter-spacing:.16em; text-transform:uppercase; color:var(--muted)}
+  .stat .v{font-size:clamp(18px,2.4vw,28px); line-height:1; letter-spacing:-.01em; white-space:nowrap}
+  .stat .v small{font-size:.55em; color:var(--muted); letter-spacing:.02em; margin-left:2px}
+  .stat .sub{font:10px var(--mono); color:var(--muted); letter-spacing:.04em}
+  .moon{display:flex; align-items:center; gap:10px}
+  .moon svg{width:30px; height:30px; flex:none}
+  @media (max-width:640px){ .stats{grid-template-columns:repeat(2,minmax(0,1fr))} .place{text-align:left} body{overflow:auto} }
+  @media (prefers-reduced-motion:reduce){ *{animation-duration:.001ms !important; animation-delay:0s !important} .path-line{stroke-dashoffset:0} .path-fill,.path-now,.dot-now,.peak,.peak-label{opacity:1} }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <p class="eyebrow">Station 07 · North Atlantic</p>
+    <h1>Tide <b>Chart</b></h1>
+  </div>
+  <div class="place"><strong>Halibut Cove</strong>48.52° N · 123.19° W<br>Semidiurnal · mixed</div>
+</header>
+
+<div class="chart" aria-label="Twenty four hour tide curve">
+  <svg id="plot" viewBox="0 0 900 340" preserveAspectRatio="none" aria-hidden="true">
+    <defs>
+      <linearGradient id="tideFill" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#7fd4c1" stop-opacity=".34"/>
+        <stop offset="1" stop-color="#7fd4c1" stop-opacity="0"/>
+      </linearGradient>
+    </defs>
+    <g id="grid"></g>
+    <path id="fill" class="path-fill"/>
+    <path id="line" class="path-line"/>
+    <g id="marks"></g>
+  </svg>
+</div>
+
+<div class="stats">
+  <div class="stat"><span class="k">Next high</span><span class="v" id="hi">—</span><span class="sub" id="hi-sub"></span></div>
+  <div class="stat"><span class="k">Next low</span><span class="v" id="lo">—</span><span class="sub" id="lo-sub"></span></div>
+  <div class="stat"><span class="k">Range</span><span class="v" id="range">—</span><span class="sub">spring → neap</span></div>
+  <div class="stat"><span class="k">Moon</span><span class="moon"><svg viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="18" fill="#142d35" stroke="#93a7a3" stroke-opacity=".4"/><path d="M20 2a18 18 0 0 1 0 36 13 18 0 0 0 0-36z" fill="#e0b46a" opacity=".9"/></svg><span><span class="v" style="display:block">Waxing</span><span class="sub">gibbous · 78%</span></span></span></div>
+</div>
+
+<script>
+(() => {
+  const W = 900, H = 340, PAD = 26;
+  const mid = 1.35, amps = [[1.05, 12.42, 21.4], [0.28, 12.0, 8.0], [0.16, 6.21, 17.0], [0.06, 6.0, 3.0]];
+  const level = (h) => mid + amps.reduce((s, [a, p, ph]) => s + a * Math.cos((2 * Math.PI * h) / p + ph), 0);
+  const levels = Array.from({ length: 241 }, (_, i) => level(i / 10));
+  const lo = Math.min(...levels), hi = Math.max(...levels);
+  const x = (h) => PAD + (h / 24) * (W - PAD * 2);
+  const y = (v) => H - PAD - ((v - lo) / (hi - lo)) * (H - PAD * 2);
+
+  // hours grid + labels
+  const grid = document.getElementById("grid");
+  let gridHtml = "";
+  for (let h = 0; h <= 24; h += 3) {
+    const gx = x(h).toFixed(1);
+    gridHtml += `<line x1="${gx}" y1="${PAD}" x2="${gx}" y2="${H - PAD}" stroke="rgba(233,227,210,.1)" stroke-width="1"/>`;
+    gridHtml += `<text class="axis-label" x="${gx}" y="${H - 7}" text-anchor="${h === 0 ? "start" : h === 24 ? "end" : "middle"}">${String(h).padStart(2, "0")}:00</text>`;
+  }
+  for (let i = 0; i <= 4; i++) {
+    const gy = (PAD + (i / 4) * (H - PAD * 2)).toFixed(1);
+    const val = (4.2 + (hi - lo) * (1 - i / 4) * 1.9).toFixed(1);
+    gridHtml += `<line x1="${PAD}" y1="${gy}" x2="${W - PAD}" y2="${gy}" stroke="rgba(233,227,210,.08)" stroke-width="1"/>`;
+    gridHtml += `<text class="axis-label" x="${PAD + 6}" y="${Number(gy) - 5}">${val} m</text>`;
+  }
+  grid.innerHTML = gridHtml;
+
+  // curve
+  let d = "";
+  for (let i = 0; i <= 240; i++) {
+    const h = i / 10;
+    d += `${i ? "L" : "M"}${x(h).toFixed(1)},${y(levels[i]).toFixed(1)}`;
+  }
+  document.getElementById("line").setAttribute("d", d);
+  document.getElementById("fill").setAttribute("d", `${d}L${x(24).toFixed(1)},${H - PAD}L${x(0).toFixed(1)},${H - PAD}Z`);
+
+  // peaks and troughs
+  const marks = document.getElementById("marks");
+  let marksHtml = "";
+  for (let i = 2; i < levels.length - 2; i++) {
+    const v = levels[i];
+    const isMax = v > levels[i - 1] && v >= levels[i + 1] && v > levels[i - 2] && v > levels[i + 2];
+    const isMin = v < levels[i - 1] && v <= levels[i + 1] && v < levels[i - 2] && v < levels[i + 2];
+    if (!isMax && !isMin) continue;
+    const h = i / 10, px = x(h), py = y(v);
+    marksHtml += `<circle class="peak" cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="3.2"/>`;
+    const labelY = py - 11;
+    const labelX = Math.max(PAD + 34, Math.min(W - PAD - 34, px));
+    marksHtml += `<text class="peak-label" x="${labelX.toFixed(1)}" y="${labelY.toFixed(1)}" text-anchor="middle">${isMax ? "HIGH" : "LOW"} ${(4.2 + (v - lo) * 1.9).toFixed(1)}m</text>`;
+  }
+  // "now" marker around 10:40
+  const nowH = 10.67, nowV = level(nowH), nx = x(nowH), ny = y(nowV);
+  marksHtml += `<line class="path-now" x1="${nx}" y1="${PAD}" x2="${nx}" y2="${H - PAD}"/>`;
+  marksHtml += `<circle class="ring-now" cx="${nx}" cy="${ny}" r="5"/>`;
+  marksHtml += `<circle class="dot-now" cx="${nx}" cy="${ny}" r="5"/>`;
+  marks.innerHTML = marksHtml;
+
+  // stats from the extremes after "now"
+  const extremes = [];
+  for (let i = 2; i < levels.length - 2; i++) {
+    const v = levels[i];
+    const isMax = v > levels[i - 1] && v >= levels[i + 1] && v > levels[i - 2] && v > levels[i + 2];
+    const isMin = v < levels[i - 1] && v <= levels[i + 1] && v < levels[i - 2] && v < levels[i + 2];
+    if (isMax || isMin) extremes.push({ h: i / 10, v, hi: isMax });
+  }
+  const clock = (h) => {
+    const total = Math.round(h * 60);
+    const hh = String(Math.floor((total / 60) % 24)).padStart(2, "0");
+    const mm = String(total % 60).padStart(2, "0");
+    return `${hh}:${mm}`;
+  };
+  const metres = (v) => `${(4.2 + (v - lo) * 1.9).toFixed(1)}<small>m</small>`;
+  const nextHi = extremes.find((e) => e.hi && e.h > nowH) || extremes.find((e) => e.hi);
+  const nextLo = extremes.find((e) => !e.hi && e.h > nowH) || extremes.find((e) => !e.hi);
+  document.getElementById("hi").innerHTML = nextHi ? clock(nextHi.h) : "—";
+  document.getElementById("hi-sub").textContent = nextHi ? `in ${Math.max(0, nextHi.h - nowH).toFixed(1)} h · ${(4.2 + (nextHi.v - lo) * 1.9).toFixed(1)} m` : "";
+  document.getElementById("lo").innerHTML = nextLo ? clock(nextLo.h) : "—";
+  document.getElementById("lo-sub").textContent = nextLo ? `in ${Math.max(0, nextLo.h - nowH).toFixed(1)} h · ${(4.2 + (nextLo.v - lo) * 1.9).toFixed(1)} m` : "";
+  document.getElementById("range").innerHTML = `${((hi - lo) * 1.9).toFixed(1)}<small>m</small>`;
+})();
+</script>
+</body>
+</html>

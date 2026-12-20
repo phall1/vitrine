@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Palindrome</title>
+<style>
+  :root{
+    --bg:#12110f; --bg-2:#191713; --ink:#f1e9d8; --muted:#8f8676; --acid:#e8ff5a; --ember:#ff7a45; --rule:#2d2a24;
+    --serif:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,serif;
+    --mono:ui-monospace,"SF Mono","JetBrains Mono",Menlo,Consolas,monospace;
+  }
+  *{box-sizing:border-box} html,body{margin:0;min-height:100%}
+  body{
+    background:
+      radial-gradient(80% 60% at 50% -10%,rgba(232,255,90,.09),transparent 60%),
+      radial-gradient(60% 50% at 100% 110%,rgba(255,122,69,.12),transparent 60%),
+      var(--bg);
+    color:var(--ink); font-family:var(--serif); min-height:100%;
+    display:flex; flex-direction:column; padding:clamp(18px,3.6vw,42px); gap:clamp(14px,2.4vw,26px);
+    overflow:hidden;
+  }
+  header{display:flex; justify-content:space-between; align-items:baseline; gap:14px; flex-wrap:wrap;
+    font:10.5px/1 var(--mono); letter-spacing:.2em; text-transform:uppercase; color:var(--muted)}
+  header b{color:var(--acid); font-weight:500}
+  .stage{flex:1 1 auto; display:flex; flex-direction:column; justify-content:center; gap:clamp(14px,2.6vw,30px); min-height:0}
+  .poem{display:flex; flex-direction:column; gap:4px}
+  .line{display:flex; align-items:center; justify-content:center; gap:clamp(8px,1.4vw,18px); white-space:nowrap}
+  .line .word{font-size:clamp(25px,5.4vw,64px); line-height:1.06; letter-spacing:-.02em; font-style:italic; transition:color .25s ease, letter-spacing .25s ease}
+  .line.rev{font-family:var(--mono); font-size:clamp(9px,1.1vw,12px); letter-spacing:.26em; text-transform:uppercase; color:var(--muted)}
+  .line.rev .word{font-size:inherit; font-style:normal; letter-spacing:inherit}
+  .rule{height:1px; background:linear-gradient(90deg,transparent,var(--acid),transparent); transform-origin:center;
+    animation:grow 1.2s cubic-bezier(.2,.8,.2,1) both}
+  .rule.reverse{animation-direction:reverse; background:linear-gradient(90deg,transparent,var(--ember),transparent)}
+  @keyframes grow{from{transform:scaleX(0); opacity:0} to{transform:scaleX(1); opacity:1}}
+  .checker{display:flex; gap:10px; align-items:center; background:var(--bg-2); border:1px solid var(--rule);
+    border-radius:14px; padding:8px 8px 8px 16px; max-width:680px; width:100%; margin-inline:auto;
+    box-shadow:0 24px 50px -34px rgba(0,0,0,.9)}
+  .checker input{flex:1; min-width:0; background:transparent; border:0; outline:0; color:var(--ink);
+    font:clamp(14px,1.7vw,18px) var(--mono); letter-spacing:.02em; padding:10px 0}
+  .checker input::placeholder{color:#5f594f}
+  .verdict{flex:none; font:11px/1 var(--mono); letter-spacing:.14em; text-transform:uppercase; padding:11px 15px; border-radius:10px;
+    background:var(--acid); color:#15140f; transition:background-color .2s ease, color .2s ease}
+  .verdict.no{background:var(--ember); color:#1c0d06}
+  .meta{display:flex; justify-content:space-between; gap:16px; flex-wrap:wrap;
+    font:10.5px/1.7 var(--mono); letter-spacing:.1em; text-transform:uppercase; color:var(--muted); border-top:1px solid var(--rule); padding-top:12px}
+  .meta span b{color:var(--ink); font-weight:500}
+  @media (max-width:640px){
+    body{overflow:auto}
+    .line{white-space:normal; flex-wrap:wrap; text-align:center}
+    .line.rev{transform:none}
+  }
+  @media (prefers-reduced-motion:reduce){ *{animation-duration:.001ms !important} }
+</style>
+</head>
+<body>
+<header><span><b>Palindrome</b> · a reading in reverse</span><span>No. 3 / 3</span></header>
+<div class="stage">
+  <div class="poem" aria-label="Never odd or even">
+    <div class="line"><span class="word">Never</span><span class="word">odd</span><span class="word">or</span><span class="word">even</span></div>
+    <div class="rule"></div>
+    <div class="line rev" id="mirror" aria-hidden="true"></div>
+    <div class="rule reverse"></div>
+  </div>
+  <div class="checker">
+    <input id="phrase" value="A man, a plan, a canal, Panama" spellcheck="false" autocomplete="off" aria-label="Phrase to check">
+    <span class="verdict" id="verdict">Palindrome</span>
+  </div>
+  <div class="meta">
+    <span>length <b id="len">—</b></span>
+    <span>mirror <b id="mir">—</b></span>
+    <span>spaces &amp; punctuation ignored</span>
+  </div>
+</div>
+<script>
+(() => {
+  const input = document.getElementById("phrase");
+  const mirror = document.getElementById("mirror");
+  const verdict = document.getElementById("verdict");
+  const clean = (s) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const render = () => {
+    const raw = clean(input.value);
+    const rev = [...raw].reverse().join("");
+    mirror.innerHTML = input.value.trim()
+      ? input.value.trim().split(/\s+/).reverse().map((w) => `<span class="word">${w.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]))}</span>`).join("")
+      : "";
+    const ok = raw.length > 0 && raw === rev;
+    verdict.textContent = raw.length === 0 ? "Type something" : ok ? "Palindrome" : "Not quite";
+    verdict.classList.toggle("no", raw.length > 0 && !ok);
+    document.getElementById("len").textContent = raw.length || "—";
+    document.getElementById("mir").textContent = raw.length > 120 ? `${rev.slice(0, 48)}…` : rev || "—";
+  };
+  input.addEventListener("input", render);
+  render();
+})();
+</script>
+</body>
+</html>

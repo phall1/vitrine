@@ -1,11 +1,11 @@
 // /api/v1 routes — the source of truth. CLI and MCP are thin clients over these.
 import { Hono, type Context } from "hono";
 import { requireAdmin, requireAuth } from "./auth";
-import { appOrigin, artifactUrls } from "./content";
+import { SANDBOX, appOrigin, artifactUrls, contentOrigin, mintBridgeNonce, signSegment } from "./content";
 import type { AppEnv } from "./env";
 import { GUIDE_MD } from "./generated/assets";
 import { openapi } from "./openapi";
-import { registerStorageRoutes } from "./storage";
+import { registerStorageRoutes, viewerInfo } from "./storage";
 import {
   type ArtifactRow,
   type InputFile,
@@ -13,6 +13,7 @@ import {
   type VersionRow,
   commitVersion,
   createArtifact,
+  getVersion,
   hashFiles,
   isOwner,
   loadOwned,
@@ -294,6 +295,42 @@ api.post("/artifacts", async (c) => {
 api.get("/artifacts/:id", async (c) => {
   const a = await loadViewable(c.env, c.req.param("id"), c.get("auth"));
   return c.json(await artifactJson(c, a));
+});
+
+// Everything the /app viewer needs to frame one artifact version: the (signed, when private)
+// content URL, a fresh storage-bridge nonce, viewer identity for the bridge, and the version list.
+api.get("/artifacts/:id/viewer", async (c) => {
+  const auth = c.get("auth");
+  const a = await loadViewable(c.env, c.req.param("id"), auth);
+  const vid = c.req.query("version") || a.live_version;
+  const v = vid ? await getVersion(c.env, a.id, vid) : null;
+  if (!v) throw new ApiError(404, "not_found", "that version does not belong to this artifact");
+  const seg = a.visibility === "private" ? await signSegment(c.env, a.id, v.id) : v.id;
+  const src = `${contentOrigin(c)}/a/${a.id}/${seg}/`;
+  const { results: versions } = await c.env.DB.prepare(
+    "SELECT id, label, created_at FROM versions WHERE artifact_id = ? ORDER BY rowid DESC LIMIT 100",
+  )
+    .bind(a.id)
+    .all<{ id: string; label: string | null; created_at: string }>();
+  return c.json({
+    artifact: {
+      id: a.id,
+      title: a.title,
+      icon: a.icon,
+      owner: a.owner,
+      visibility: a.visibility,
+      live_version: a.live_version,
+      created_at: a.created_at,
+      updated_at: a.updated_at,
+    },
+    version: { id: v.id, label: v.label, created_at: v.created_at },
+    versions,
+    src,
+    sandbox: SANDBOX,
+    viewer: viewerInfo(a, auth),
+    vn: await mintBridgeNonce(c.env, a.id, v.id),
+    urls: { viewer: `${appOrigin(c)}/v/${a.id}`, raw: src },
+  });
 });
 
 api.patch("/artifacts/:id", async (c) => {

@@ -93,6 +93,10 @@ All URLs use `APP_ORIGIN` / `CONTENT_ORIGIN`, which may differ from the address 
   Multipart also accepted: fields `title`/`icon`/`visibility`/`label`; each file part's path is its field
   name, or its filename when the field is `files`/`file` (e.g. `curl -F "files=@index.html" -F "css/a.css=@a.css"`).
 - `GET /artifacts/:id` → Artifact
+- `GET /artifacts/:id/viewer?version=` → viewer bootstrap used by the `/app` viewer:
+  `{artifact, version, versions: [{id, label, created_at}], src, sandbox, viewer: {id, isOwner, canWrite}, vn, urls: {viewer, raw}}`.
+  `version` defaults to the live version (404 if unknown); `src` is the content URL to frame, using a
+  signed segment for private artifacts; `vn` is the storage-bridge nonce to append as `?vn=`.
 - `PATCH /artifacts/:id {visibility?, title?, icon?, base_version?}` → Artifact. `base_version` optional; `409` if given and stale.
 - `DELETE /artifacts/:id` → `{deleted: true, id}` (soft delete; everything 404s afterwards)
 
@@ -147,8 +151,13 @@ Keys may contain `/` (URL-encode them).
 - `/favicon.ico` and `/favicon.svg` are served on both origins.
 - With `CONTENT_ORIGIN` set: `/a/…` on the app host redirects to the content host; the content host serves nothing but `/a/…`.
 
-## Viewer UI
-`/` (your collection), `/explore` (public), `/v/<id>?version=` (viewer), `/login`, `POST /logout`.
+## Web UI
+`/` is the landing/install page. The app is a static single-page front end at `/app` (collection),
+`/app/explore` (public), `/app/publish`, `/app/login`, and `/v/<id>?version=` (viewer; also `/app/v/<id>`).
+`/explore`, `/publish` and `/login` serve the same shell as aliases; sessions end with `POST /logout`.
+The app reads everything from `/api/v1`, including `GET /artifacts/:id/viewer` for the viewer frame.
+When no live API answers `/api/v1/health`, the same front end runs in browser-only demo mode (static
+deploy: `packages/web/worker.ts`).
 
 ## MCP
 `POST <APP_ORIGIN>/mcp`, streamable HTTP (stateless, JSON responses), `Authorization: Bearer vt_…`.

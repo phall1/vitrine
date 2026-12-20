@@ -18,7 +18,8 @@ the HTTP API, the `vitrine` CLI, or the remote MCP endpoint served by the same s
 
 ## Repo layout
 ```
-packages/server   Hono Worker: API, viewer UI, content serving, remote MCP (/mcp)
+packages/server   Hono Worker: API, static front-end serving, content serving, remote MCP (/mcp)
+packages/web      Landing page + /app single-page front end (vanilla TS/CSS, static build, demo worker)
 packages/cli      `vitrine` CLI (Bun/Node, zero deps beyond fetch), thin over the API
 packages/shared   types + API client used by cli (and mcp if useful)
 infra/            alchemy.run.ts: stages `local` (Mac) and `cloudflare`; custom resources
@@ -88,6 +89,8 @@ evals/            eval harness: agents build artifacts via vitrine only; Playwri
 - `POST /artifacts` — create. Body: `{title, icon?, files: [{path, content, encoding?:"utf8"|"base64"}], label?}`
   or multipart. `index.html` required. Returns artifact + version + urls.
 - `GET  /artifacts/:id` — metadata, live_version, visibility, urls (no content)
+- `GET  /artifacts/:id/viewer?version=` — viewer bootstrap: `{artifact, version, versions, src, sandbox, viewer, vn, urls}`;
+  `src` is the signed content URL for private artifacts, `vn` the per-load storage-bridge nonce
 - `GET  /artifacts/:id/files?version=` — file list; `GET /artifacts/:id/files/*path?version=` — raw file
 - `POST /artifacts/:id/versions` — publish. Body `{base_version, files, mode:"patch"|"replace", remove?, title?, label?}`.
   `409 {error:"conflict", live_version}` if base_version is not live.
@@ -106,9 +109,12 @@ evals/            eval harness: agents build artifacts via vitrine only; Playwri
 - Errors: `{error: code, message, ...}` with stable codes. Limits: 32 MiB/file, 64 MiB/version, 256 files.
 
 ## URLs
-- Viewer: `<APP_ORIGIN>/v/<id>` (chrome: title, version picker, share state, "open raw").
+- Landing/install page: `/` (static).
+- App: `/app` (my collection), `/app/explore` (public), `/app/publish`, `/app/login`, viewer at
+  `<APP_ORIGIN>/v/<id>` (or `/app/v/<id>`) — a client-rendered shell that reads `/api/v1`. `/explore`,
+  `/publish` and `/login` serve the same shell as aliases; `POST /logout` ends a session.
 - Raw content: `<CONTENT_ORIGIN or APP_ORIGIN>/a/<id>/<version|live>/<path>`.
-- Home `/`: my artifacts; `/explore`: public ones. `/favicon.ico`, `/favicon.svg` on both origins.
+- `/favicon.ico`, `/favicon.svg` on both origins.
 - Every URL in a response uses `APP_ORIGIN` / `CONTENT_ORIGIN` (request origin when unset). Clients print
   server-provided URLs and never build their own.
 
@@ -169,3 +175,12 @@ Recorded by the server implementation; docs/API.md is the detailed reference.
   request, recording them in wrangler's `d1_migrations` table so alchemy/wrangler-applied runs agree.
 - **Bundled text:** `docs/GUIDE.md` and migrations are compiled into `src/generated/assets.ts` by
   `bun run gen` (run by `dev`/`test`) so any bundler works without text loaders.
+- **Front end:** `packages/web` builds a static site to `dist/` (Bun.build): landing at `/`, the `/app`
+  SPA consuming `/api/v1` (and the viewer bootstrap endpoint), and three seeded demo artifacts under
+  `/demo/a/`. `bun run gen` embeds every file into `src/generated/web.ts`; the server serves the shell with
+  `Cache-Control: no-store` and a strict CSP, `/v/<id>` returns 404 status for artifacts the caller cannot
+  view, and `GET/HEAD` on SPA routes always serves the shell (the app renders 404s from the API).
+- **Static demo deploy:** `packages/web/worker.ts` + `wrangler.jsonc` serve the same `dist/` from Workers
+  Static Assets (free plan, no D1/R2) with SPA fallbacks and sandbox headers; `/api/v1/health` answers
+  `{ok:false, demo:true}`, so the app runs a browser-only backend (seeded demo artifacts + pages published
+  by the visitor stored in localStorage and framed via blob: URLs) at zero cost.

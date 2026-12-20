@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>artifact</title>
+</head>
+<body>
+<script>
+// Sandboxed helper for pages published inside the browser demo: the parent sends the HTML over
+// postMessage and this document replaces itself with it. Serving this page with only the sandbox
+// CSP lets the artifact's own inline script/style run without loosening the app shell's CSP
+// (blob: documents would inherit the shell's strict style-src/script-src).
+(() => {
+  addEventListener("message", (event) => {
+    const data = event.data;
+    if (!data || data.demoFrame !== 1 || data.type !== "html" || typeof data.html !== "string") return;
+    document.open();
+    document.write(data.html);
+    document.close();
+  });
+  parent.postMessage({ demoFrame: 1, type: "ready" }, "*");
+})();
+</script>
+</body>
+</html>

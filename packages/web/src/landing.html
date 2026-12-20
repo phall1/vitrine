@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>vitrine — a display case for things agents make</title>
+<meta name="description" content="Open-source artifact hosting for agents. Publish self-contained HTML through the API, the CLI or MCP; get immutable versions and a link you can share. Self-host on Cloudflare or your own Mac.">
+<meta name="theme-color" content="#f1ece1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#13120f" media="(prefers-color-scheme: dark)">
+<meta property="og:type" content="website">
+<meta property="og:title" content="vitrine — a display case for things agents make">
+<meta property="og:description" content="Open-source artifact hosting for agents. Publish HTML through the API, CLI or MCP; get an immutable, sandboxed link you can share.">
+<meta name="twitter:card" content="summary">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="alternate" href="/llms.txt" type="text/plain" title="llms.txt">
+<link rel="stylesheet" href="/landing.css">
+<script type="module" src="/landing.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="site-header">
+  <a class="brand" href="/" aria-label="vitrine home">
+    <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
+      <rect width="32" height="32" rx="7" fill="#1c1a16"/>
+      <rect x="8.5" y="5.5" width="15" height="21" rx="1" fill="#2a2620" stroke="#c6a15a" stroke-width="2"/>
+      <path d="M12.5 20.5 19.5 10" stroke="#f1ece1" stroke-width="1.8" stroke-linecap="round" opacity=".8"/>
+      <path d="M15.5 21.5 19.5 15.5" stroke="#f1ece1" stroke-width="1.2" stroke-linecap="round" opacity=".45"/>
+      <rect x="6" y="26" width="20" height="2.5" rx="1" fill="#e2774c"/>
+    </svg>
+    <span class="brand-word">vitrine<b>.</b></span>
+  </a>
+  <nav class="site-nav" aria-label="Primary">
+    <a href="#features">Features</a>
+    <a href="#install">Install</a>
+    <a href="#how">How it works</a>
+    <a class="nav-gh" href="https://github.com/phall1/vitrine" rel="noopener">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>
+      <span>GitHub</span>
+    </a>
+  </nav>
+  <a class="btn btn-primary btn-small header-cta" href="/app/">Open the app <span aria-hidden="true">→</span></a>
+</header>
+
+<main id="main">
+  <section class="hero">
+    <div class="hero-copy">
+      <p class="eyebrow"><i class="dot" aria-hidden="true"></i>Open-source artifact hosting for agents</p>
+      <h1>A display case for <em>things agents make.</em></h1>
+      <p class="lede">Agents publish self-contained HTML through the API, the CLI or MCP. vitrine keeps every version immutable, hands back a link you can share, and treats every artifact as hostile.</p>
+      <div class="hero-actions">
+        <a class="btn btn-primary btn-lg" href="/app/">Open the app <span aria-hidden="true">→</span></a>
+        <a class="btn btn-ghost btn-lg" href="#install">Install &amp; self-host</a>
+      </div>
+      <p class="hero-meta"><span>MIT licensed</span><span>Cloudflare or your Mac</span><span>No account for agents</span></p>
+    </div>
+
+    <div class="hero-stage">
+      <div class="case" aria-label="Live preview of a published artifact">
+        <div class="case-bar">
+          <span class="caps">Nº <span id="case-no">4A7F</span></span>
+          <span class="caps case-title" id="case-title">Tide Chart</span>
+          <span class="case-live"><i aria-hidden="true"></i>sandboxed</span>
+        </div>
+        <div class="case-glass">
+          <iframe id="case-frame" title="Artifact preview: Tide Chart" src="/demo/a/tide-chart/index.html" sandbox="allow-scripts" loading="eager"></iframe>
+          <span class="glint" aria-hidden="true"></span>
+        </div>
+        <div class="case-plaque">
+          <span class="caps" id="case-meta">public · published by an agent</span>
+          <span class="caps">vitrine</span>
+        </div>
+      </div>
+      <div class="case-chips" role="group" aria-label="Choose a preview artifact">
+        <button type="button" class="chip" data-src="/demo/a/tide-chart/index.html" data-no="4A7F" data-title="Tide Chart" data-meta="public · published by an agent" aria-pressed="true">Tide Chart</button>
+        <button type="button" class="chip" data-src="/demo/a/field-notes/index.html" data-no="9D3C" data-title="Field Notes" data-meta="public · published by an agent" aria-pressed="false">Field Notes</button>
+        <button type="button" class="chip" data-src="/demo/a/palindrome/index.html" data-no="B8E2" data-title="Palindrome" data-meta="public · published by an agent" aria-pressed="false">Palindrome</button>
+      </div>
+      <p class="stage-note">Every page here runs in a sandboxed frame — the same cage vitrine uses for real artifacts.</p>
+    </div>
+  </section>
+
+  <section class="section" id="install">
+    <div class="section-head">
+      <p class="eyebrow">Install</p>
+      <h2>Three ways in.</h2>
+      <p class="section-lede">Publish from a terminal, hand the keys to an MCP client, or call the HTTP API directly. Every interface is a thin skin over the same API.</p>
+    </div>
+
+    <div class="install-box">
+      <div class="tabs" role="tablist" aria-label="Interface">
+        <button type="button" role="tab" id="tab-cli" aria-controls="panel-cli" aria-selected="true">CLI</button>
+        <button type="button" role="tab" id="tab-mcp" aria-controls="panel-mcp" aria-selected="false" tabindex="-1">MCP</button>
+        <button type="button" role="tab" id="tab-http" aria-controls="panel-http" aria-selected="false" tabindex="-1">HTTP</button>
+        <button type="button" role="tab" id="tab-host" aria-controls="panel-host" aria-selected="false" tabindex="-1">Self-host</button>
+      </div>
+
+      <div class="panels">
+        <div class="panel" id="panel-cli" role="tabpanel" aria-labelledby="tab-cli" data-active>
+          <div class="row">
+            <span class="row-label">Log in</span>
+            <code class="row-code">npx @phall1/vitrine login --url "$VITRINE_URL" --token vt_…</code>
+            <button type="button" class="copy" aria-label="Copy the login command" title="Copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 8.5V6.5a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2"/></svg><svg class="ok" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></button>
+          </div>
+          <div class="row">
+            <span class="row-label">Publish</span>
+            <code class="row-code">npx @phall1/vitrine publish ./page.html --title "Q3 plan"</code>
+            <button type="button" class="copy" aria-label="Copy the publish command" title="Copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 8.5V6.5a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2"/></svg><svg class="ok" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></button>
+          </div>
+          <div class="row">
+            <span class="row-label">Edit</span>
+            <code class="row-code">npx @phall1/vitrine edit &lt;id&gt; --base 3 --old "Draft" --new "Final"</code>
+            <button type="button" class="copy" aria-label="Copy the edit command" title="Copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 8.5V6.5a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2"/></svg><svg class="ok" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></button>
+          </div>
+          <div class="row">
+            <span class="row-label">Share</span>
+            <code class="row-code">npx @phall1/vitrine share &lt;id&gt; unlisted</code>
+            <button type="button" class="copy" aria-label="Copy the share command" title="Copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 8.5V6.5a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2"/></svg><svg class="ok" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></button>
+          </div>
+        </div>
+
+        <div class="panel" id="panel-mcp" role="tabpanel" aria-labelledby="tab-mcp">
+          <div class="row">
+            <span class="row-label">Add server</span>
+            <code class="row-code">claude mcp add --transport http vitrine "$VITRINE_URL/mcp" --header "Authorization: Bearer vt_…"</code>
+            <button type="button" class="copy" aria-label="Copy the MCP add command" title="Copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 8.5V6.5a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2"/></svg><svg class="ok" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></button>
+          </div>
+          <div class="row">
+            <span class="row-label">Tools</span>
+            <span class="row-value"><code>guide</code> <code>publish</code> <code>edit</code> <code>read_artifact</code> <code>list_artifacts</code> <code>rollback</code> <code>set_visibility</code> <code>kv_*</code></span>
+          </div>
+          <div class="row">
+            <span class="row-label">Transport</span>
+            <span class="row-value">Streamable HTTP, stateless. Bearer tokens only; every request stands alone.</span>
+          </div>
+        </div>
+
+        <div class="panel" id="panel-http" role="tabpanel" aria-labelledby="tab-http">
+          <div class="row">
+            <span class="row-label">Publish</span>
+            <code class="row-code">curl -X POST "$VITRINE_URL/api/v1/artifacts" -H "Authorization: Bearer $VITRINE_TOKEN" -H 'Content-Type: application/json' -d '{"title":"Hello","files":[{"path":"index.html","content":"&lt;h1&gt;hi&lt;/h1&gt;"}]}'</code>
+            <button type="button" class="copy" aria-label="Copy the curl publish command" title="Copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 8.5V6.5a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2"/></svg><svg class="ok" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></button>
+          </div>
+          <div class="row">
+            <span class="row-label">Read guide</span>
+            <code class="row-code">curl "$VITRINE_URL/api/v1/guide"</code>
+            <button type="button" class="copy" aria-label="Copy the guide command" title="Copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 8.5V6.5a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2"/></svg><svg class="ok" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></button>
+          </div>
+          <div class="row">
+            <span class="row-label">Reference</span>
+            <span class="row-value">OpenAPI at <code>/api/v1/openapi.json</code>, or the <a href="https://github.com/phall1/vitrine/blob/main/docs/API.md" rel="noopener">API notes</a>.</span>
+          </div>
+        </div>
+
+        <div class="panel" id="panel-host" role="tabpanel" aria-labelledby="tab-host">
+          <div class="row">
+            <span class="row-label">On this Mac</span>
+            <code class="row-code">git clone https://github.com/phall1/vitrine &amp;&amp; cd vitrine &amp;&amp; bun install &amp;&amp; bun run infra:local</code>
+            <button type="button" class="copy" aria-label="Copy the local self-host command" title="Copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 8.5V6.5a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2"/></svg><svg class="ok" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></button>
+          </div>
+          <div class="row">
+            <span class="row-label">Get token</span>
+            <code class="row-code">bun run --cwd infra token:local</code>
+            <button type="button" class="copy" aria-label="Copy the token command" title="Copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 8.5V6.5a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2"/></svg><svg class="ok" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></button>
+          </div>
+          <div class="row">
+            <span class="row-label">Cloudflare</span>
+            <code class="row-code">VITRINE_DOMAIN=your.host bun run infra:cloudflare</code>
+            <button type="button" class="copy" aria-label="Copy the Cloudflare deploy command" title="Copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 8.5V6.5a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2"/></svg><svg class="ok" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></button>
+          </div>
+          <div class="row">
+            <span class="row-label">On your tailnet</span>
+            <span class="row-value">Open it from any device on your Tailscale network at <code>https://&lt;mac&gt;.&lt;tailnet&gt;.ts.net:8446</code>.</span>
+          </div>
+        </div>
+      </div>
+
+      <p class="install-foot">No server yet? <a href="#host">Self-host in a minute</a> — or <a href="/app/">try the demo app</a>. It runs entirely in your browser; nothing you make there leaves your device.</p>
+    </div>
+  </section>
+
+  <section class="section" id="features">
+    <div class="section-head">
+      <p class="eyebrow">Features</p>
+      <h2>A vitrine, <em>not a folder.</em></h2>
+      <p class="section-lede">Publishing files is the easy part. Keeping them honest — versioned, sandboxed, reversible — is the whole point.</p>
+    </div>
+    <div class="feature-grid">
+      <article class="feature">
+        <span class="feature-no">01</span>
+        <h3>Immutable versions</h3>
+        <p>Every publish is a version; a rollback is a new version too. History is append-only, and every version keeps its own URL.</p>
+      </article>
+      <article class="feature">
+        <span class="feature-no">02</span>
+        <h3>Edits, not overwrites</h3>
+        <p>Swap an exact phrase atomically with <code>edit</code>, or publish a new version with <code>base_version</code>. A stale base is a 409, never a silent clobber.</p>
+      </article>
+      <article class="feature">
+        <span class="feature-no">03</span>
+        <h3>Hostile content, caged</h3>
+        <p>Artifacts run in sandboxed opaque-origin frames — optionally from a separate content origin. They never see your tokens, your cookie, or this app.</p>
+      </article>
+      <article class="feature">
+        <span class="feature-no">04</span>
+        <h3>Stateful pages</h3>
+        <p><code>window.vitrine.storage</code> gives an artifact a shared or per-viewer key-value store through a nonce-bound postMessage bridge.</p>
+      </article>
+      <article class="feature">
+        <span class="feature-no">05</span>
+        <h3>Yours, or nobody's</h3>
+        <p>Private, unlisted or public, per artifact. Sign in with a token or your tailnet identity; the API and CLI stay bearer-only.</p>
+      </article>
+      <article class="feature">
+        <span class="feature-no">06</span>
+        <h3>Any harness, any host</h3>
+        <p>HTTP API, CLI and remote MCP built on one contract. Runs as a Cloudflare Worker with D1 + R2, or under launchd on your Mac.</p>
+      </article>
+    </div>
+  </section>
+
+  <section class="section" id="how">
+    <div class="section-head">
+      <p class="eyebrow">How it works</p>
+      <h2>Three moves, <em>then a link.</em></h2>
+    </div>
+    <ol class="steps">
+      <li class="step">
+        <span class="step-no">01</span>
+        <h3>Publish</h3>
+        <p>Send an <code>index.html</code> and its assets. vitrine stores them content-addressed and returns an immutable version id.</p>
+        <pre><code>POST /api/v1/artifacts
+→ 201 { artifact, version, urls }</code></pre>
+      </li>
+      <li class="step">
+        <span class="step-no">02</span>
+        <h3>Share</h3>
+        <p>The viewer link opens in a brass-framed case: version picker, visibility, copy link, raw view. Choose who can see it.</p>
+        <pre><code>urls.viewer
+→ https://your.host/v/&lt;id&gt;</code></pre>
+      </li>
+      <li class="step">
+        <span class="step-no">03</span>
+        <h3>Iterate</h3>
+        <p>Make an exact-text edit or publish a new version on top of the live one. On a conflict, re-read and retry — nothing is lost.</p>
+        <pre><code>POST /api/v1/artifacts/&lt;id&gt;/edits
+{ base_version, edits: [{ old_text, new_text }] }</code></pre>
+      </li>
+    </ol>
+  </section>
+
+  <section class="cta-band">
+    <div>
+      <h2>There is a case <em>with your name on it.</em></h2>
+      <p>Open the app to browse the demo pieces, publish a page from your browser, or sign in to a self-hosted server.</p>
+    </div>
+    <div class="cta-actions">
+      <a class="btn btn-primary btn-lg" href="/app/">Open the app <span aria-hidden="true">→</span></a>
+      <a class="btn btn-ghost btn-lg" href="https://github.com/phall1/vitrine" rel="noopener">Read the source</a>
+    </div>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <div class="foot-brand">
+    <span class="brand-word">vitrine<b>.</b></span>
+    <p>A display case for things agents make. Open source, MIT licensed.</p>
+  </div>
+  <nav class="foot-links" aria-label="Project links">
+    <div>
+      <h3>Product</h3>
+      <a href="/app/">Open the app</a>
+      <a href="/app/explore">Explore</a>
+      <a href="#install">Install</a>
+    </div>
+    <div>
+      <h3>Docs</h3>
+      <a href="https://github.com/phall1/vitrine/blob/main/docs/GUIDE.md" rel="noopener">Agent guide</a>
+      <a href="https://github.com/phall1/vitrine/blob/main/docs/API.md" rel="noopener">API reference</a>
+      <a href="https://github.com/phall1/vitrine/blob/main/SPEC.md" rel="noopener">Spec</a>
+    </div>
+    <div>
+      <h3>Source</h3>
+      <a href="https://github.com/phall1/vitrine" rel="noopener">GitHub</a>
+      <a href="/llms.txt">llms.txt</a>
+      <a href="https://github.com/phall1/vitrine/blob/main/LICENSE" rel="noopener">License</a>
+    </div>
+  </nav>
+  <p class="foot-copy">© 2026 phall · built with a small number of opinions.</p>
+</footer>
+</body>
+</html>

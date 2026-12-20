@@ -12,6 +12,8 @@ launchd, exposed on your tailnet with `tailscale serve`). Both are managed with 
 - Optimistic concurrency on every write (`base_version`), atomic exact-text edits, rollback, history.
 - Per-artifact storage for artifacts (`window.vitrine.storage`) via a postMessage bridge.
 - Visibility: `private` / `unlisted` / `public`.
+- Web UI: landing/install page at `/`, the app at `/app` (collection, explore, viewer, publish, sign-in).
+  A live hosted demo runs at <https://vitrine.phall.io/app/> entirely in the browser (free static deploy).
 
 ## Use it from an agent
 
@@ -61,9 +63,17 @@ cd packages/server && bun run dev    # wrangler dev, prints a bootstrap token
 bun run --cwd packages/server test   # e2e against real workerd
 bun run --cwd packages/cli test
 ```
-Layout: `packages/server` (Hono Worker, API + viewer + MCP), `packages/cli`, `packages/shared`,
-`infra` (Alchemy stages and custom `LaunchdService` / `TailscaleServe` resources), `docs`, `evals`.
+Layout: `packages/server` (Hono Worker, API + MCP + static serving), `packages/web` (landing + `/app`
+front end, built with `bun run --cwd packages/web build`; the server's `gen` step embeds `dist/`),
+`packages/cli`, `packages/shared`, `infra` (Alchemy stages and custom `LaunchdService` /
+`TailscaleServe` resources), `docs`, `evals`.
 Design and contract: [SPEC.md](SPEC.md).
+
+Deploy the static browser-only demo (Workers Static Assets, no D1/R2/paid plan):
+```sh
+cd packages/web && bun run build
+bun run --cwd packages/web deploy:demo             # custom domain vitrine.phall.io
+```
 
 ## License
 

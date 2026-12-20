@@ -166,6 +166,36 @@ export function openapi(server: string) {
           live_version: str,
           versions: { type: "array", items: ref("VersionSummary") },
         }),
+        ViewerVersion: obj({ id: str, label: nullableStr, created_at: str }),
+        ViewerData: obj(
+          {
+            artifact: {
+              type: "object",
+              properties: {
+                id: str,
+                title: str,
+                icon: str,
+                owner: str,
+                visibility: { type: "string", enum: ["private", "unlisted", "public"] },
+                live_version: str,
+                created_at: str,
+                updated_at: str,
+              },
+            },
+            version: ref("ViewerVersion"),
+            versions: { type: "array", items: ref("ViewerVersion") },
+            src: { type: "string", description: "Content URL to frame: <content>/a/<id>/<seg>/ (signed segment for private artifacts)" },
+            sandbox: { type: "string", description: "iframe sandbox attribute value (never includes allow-same-origin)" },
+            viewer: obj({
+              id: nullableStr,
+              isOwner: { type: "boolean" },
+              canWrite: { type: "boolean" },
+            }),
+            vn: { type: "string", description: "Per-load storage-bridge nonce; append as ?vn= to src inside the frame" },
+            urls: obj({ viewer: str, raw: str }),
+          },
+          ["artifact", "version", "versions", "src", "sandbox", "viewer", "vn", "urls"],
+        ),
         Deleted: obj({ deleted: { type: "boolean" }, id: str }),
         Health: obj({ ok: { type: "boolean" }, version: str }),
         Whoami: obj({ principal: str, via: { type: "string", enum: ["token", "bootstrap", "cookie", "tailscale", "access"] }, admin: { type: "boolean" } }),
@@ -263,6 +293,14 @@ export function openapi(server: string) {
           responses: { "200": ok(ref("Artifact")), ...writeErrors },
         },
         delete: { summary: "Soft delete", responses: { "200": ok(ref("Deleted")), ...common } },
+      },
+      "/artifacts/{id}/viewer": {
+        parameters: [idParam, { name: "version", in: "query", schema: { type: "string" } }],
+        get: {
+          summary: "Viewer bootstrap: signed content URL, bridge nonce, viewer identity and version list",
+          security: [{}, { bearer: [] }],
+          responses: { "200": ok(ref("ViewerData")), ...common },
+        },
       },
       "/artifacts/{id}/files": {
         parameters: [idParam, { name: "version", in: "query", schema: { type: "string" } }],

@@ -273,7 +273,8 @@ describe("artifact lifecycle", () => {
 
     await call("PATCH", `/api/v1/artifacts/${id}`, { token: alice, body: { visibility: "public" } });
     expect((await call("GET", "/api/v1/artifacts?scope=public")).json.artifacts.map((a: Json) => a.id)).toContain(id);
-    expect((await call("GET", "/explore")).text).toContain("Lifecycle");
+    expect((await call("GET", "/explore")).status).toBe(200);
+    expect((await call("GET", "/explore")).text).toContain('src="/app/main.js"');
     expect((await call("GET", "/api/v1/artifacts?query=Lifecy", { token: alice })).json.artifacts).toHaveLength(1);
     expect((await call("GET", "/api/v1/artifacts", { token: bob })).json.artifacts).toHaveLength(0);
   });
@@ -344,7 +345,7 @@ describe("artifact lifecycle", () => {
     expect(r.text).toContain("<head><script data-vitrine-bridge>");
     expect(r.text).toContain("const N=null,");
     // the viewer's bridge nonce (?vn=) is injected and the body is never cached; malformed nonces are ignored
-    const vn = /"vn":"([^"]+)"/.exec((await call("GET", `/v/${id}`)).text)![1];
+    const vn = (await call("GET", `/api/v1/artifacts/${id}/viewer`)).json.vn as string;
     const withNonce = await call("GET", `/a/${id}/live/?vn=${vn}`);
     expect(withNonce.text).toContain(`const N="${vn}",`);
     expect(withNonce.headers.get("cache-control")).toBe("no-store");
@@ -364,15 +365,31 @@ describe("artifact lifecycle", () => {
     expect((await call("GET", `/a/${id}/live/`, { token: alice })).status).toBe(404);
   });
 
-  test("viewer page embeds a sandboxed iframe without allow-same-origin", async () => {
-    const r = await call("GET", `/v/${id}`, { headers: { "tailscale-user-login": ALICE } });
+  test("viewer shell + bootstrap endpoint keep the sandboxed iframe contract", async () => {
+    const ts = { "tailscale-user-login": ALICE };
+    const r = await call("GET", `/v/${id}`, { headers: ts });
     expect(r.status).toBe(200);
-    expect(r.text).toContain(`"sandbox":"${SANDBOX_CSP.replace("sandbox ", "")}"`);
+    expect(r.text).toContain('src="/app/main.js"');
     expect(r.text).not.toContain("allow-same-origin");
-    expect(r.text).toContain(`"viewer":{"id":"${ALICE}","isOwner":true,"canWrite":true}`);
     expect(r.headers.get("x-frame-options")).toBe("DENY");
     expect(r.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
-    expect(r.text).toMatch(new RegExp(`/a/${id}/v_[0-9A-Z]{26}~\\d+~`));
+    const boot = await call("GET", `/api/v1/artifacts/${id}/viewer`, { headers: ts });
+    expect(boot.status).toBe(200);
+    expect(boot.json.sandbox).toBe(SANDBOX_CSP.replace("sandbox ", ""));
+    expect(JSON.stringify(boot.json)).not.toContain("allow-same-origin");
+    expect(boot.json.viewer).toEqual({ id: ALICE, isOwner: true, canWrite: true });
+    expect(boot.json.src).toMatch(new RegExp(`/a/${id}/v_[0-9A-Z]{26}~\\d+~`));
+    expect(boot.json.urls.viewer).toBe(`${main.url}/v/${id}`);
+    expect(boot.json.versions.length).toBeGreaterThan(1);
+    expect(boot.json.version.id).toBe(boot.json.artifact.live_version);
+    expect(boot.json.vn).toMatch(/^[A-Za-z0-9_-]+\.\d+\.[A-Za-z0-9_-]+$/);
+    // private artifact: anonymous gets 404, owner can pick an older version explicitly
+    const old = await call("GET", `/api/v1/artifacts/${id}/viewer?version=${v1}`, { headers: ts });
+    expect(old.status).toBe(200);
+    expect(old.json.version.id).toBe(v1);
+    expect(old.json.src).toContain(`/a/${id}/${v1}~`);
+    expect((await call("GET", `/api/v1/artifacts/${id}/viewer?version=v_nope`, { headers: ts })).status).toBe(404);
+    expect((await call("GET", `/api/v1/artifacts/${id}/viewer`)).status).toBe(404);
   });
 
   test("ambient (Tailscale) credentials need same-origin for writes", async () => {
@@ -385,7 +402,12 @@ describe("artifact lifecycle", () => {
     const same = await call("POST", "/api/v1/artifacts", { headers: { ...ts, origin: main.url }, body: { files } });
     expect(same.status).toBe(201);
     expect(same.json.artifact.owner).toBe(ALICE);
-    expect((await call("GET", "/", { headers: ts })).text).toContain("Lifecycle");
+    const mine = await call("GET", "/api/v1/artifacts?scope=mine", { headers: ts });
+    expect(mine.status).toBe(200);
+    expect(mine.text).toContain("Lifecycle");
+    const landing = await call("GET", "/", { headers: ts });
+    expect(landing.status).toBe(200);
+    expect(landing.text).toContain('href="/app/"');
   });
 
   test("delete is soft and hides everything", async () => {
@@ -496,7 +518,7 @@ describe("security: hosts, proxy identity, CSRF, bridge nonce, input validation"
       (await call("POST", "/api/v1/artifacts", { token: alice, body: { visibility: "unlisted", files: [{ path: "index.html", content: "<p>n</p>" }] } })).json
         .artifact.id as string;
     const [a, b] = [await mk(), await mk()];
-    const vnA = /"vn":"([^"]+)"/.exec((await call("GET", `/v/${a}`)).text)![1];
+    const vnA = (await call("GET", `/api/v1/artifacts/${a}/viewer`)).json.vn as string;
     expect((await call("GET", `/a/${a}/live/?vn=${vnA}`)).text).toContain(`const N="${vnA}",`);
     // A's nonce handed to B's page, or any self-made well-formed value, is never injected
     expect((await call("GET", `/a/${b}/live/?vn=${vnA}`)).text).toContain("const N=null,");
@@ -594,8 +616,50 @@ describe("host split (CONTENT_ORIGIN set)", () => {
     expect(created.json.urls.viewer).toBe(`${appBase}/v/${id}`);
     expect((await call("GET", `/api/v1/artifacts/${id}`, { base: appBase })).json.urls.live).toBe(`${contentBase}/a/${id}/live/`);
     const viewer = await call("GET", `/v/${id}`, { base: appBase });
-    expect(viewer.text).toContain(`"src":"${contentBase}/a/${id}/`);
+    expect(viewer.status).toBe(200);
     expect(viewer.headers.get("content-security-policy")).toContain(`frame-src ${contentBase}`);
+    const boot = await call("GET", `/api/v1/artifacts/${id}/viewer`, { base: appBase });
+    expect(boot.json.src).toContain(`${contentBase}/a/${id}/`);
+  });
+});
+
+describe("web surface: landing, app shell, static assets", () => {
+  test("landing at /, app shell at /app and aliases, demo assets sandboxed", async () => {
+    const landing = await call("GET", "/");
+    expect(landing.status).toBe(200);
+    expect(landing.headers.get("content-type")).toContain("text/html");
+    expect(landing.headers.get("content-security-policy")).toContain("default-src 'none'");
+    expect(landing.headers.get("x-frame-options")).toBe("DENY");
+    expect(landing.text).toContain('href="/app/"');
+    expect(landing.text).toContain("/landing.js");
+    expect(landing.text).not.toContain("Lifecycle");
+
+    const shell = await call("GET", "/app/");
+    expect(shell.status).toBe(200);
+    expect(shell.text).toContain('src="/app/main.js"');
+    expect(shell.headers.get("x-frame-options")).toBe("DENY");
+    // same-origin keeps browsers sending a real Origin on the login/logout form POSTs
+    expect(shell.headers.get("referrer-policy")).toBe("same-origin");
+    expect(shell.headers.get("content-security-policy")).toContain("script-src 'self'");
+    expect(shell.headers.get("content-security-policy")).toContain("frame-src 'self'");
+    for (const p of ["/app", "/app/explore", "/app/publish", "/app/v/anything", "/explore", "/login", "/publish"]) {
+      expect({ p, status: (await call("GET", p)).status }).toEqual({ p, status: 200 });
+    }
+    expect((await call("GET", "/app/main.js")).headers.get("content-type")).toContain("javascript");
+    expect((await call("GET", "/app/app.css")).headers.get("content-type")).toContain("text/css");
+    expect((await call("GET", "/landing.js")).status).toBe(200);
+    expect((await call("GET", "/landing.css")).status).toBe(200);
+    expect((await call("GET", "/llms.txt")).text).toContain("vitrine");
+    expect((await call("GET", "/nope")).status).toBe(404);
+
+    const demo = await call("GET", "/demo/a/tide-chart/index.html");
+    expect(demo.status).toBe(200);
+    expect(demo.headers.get("content-security-policy")).toBe(SANDBOX_CSP);
+    expect(demo.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(demo.text).toContain("Tide");
+    for (const slug of ["field-notes", "palindrome"]) {
+      expect((await call("GET", `/demo/a/${slug}/index.html`)).status).toBe(200);
+    }
   });
 });
 
