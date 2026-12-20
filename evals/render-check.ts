@@ -12,6 +12,7 @@ const page = await browser.newPage({ viewport: { width: 1280, height: 860 }, ign
 const errors: string[] = [];
 page.on("console", (m) => { if (m.type() === "error") errors.push(`console: ${m.text()}`); });
 page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`));
+page.on("response", (r) => { if (r.status() >= 400) errors.push(`http ${r.status()}: ${r.url()}`); });
 page.on("requestfailed", (r) => errors.push(`requestfailed: ${r.url()} ${r.failure()?.errorText}`));
 
 const res = await page.goto(url, { waitUntil: "networkidle", timeout: 30_000 });
