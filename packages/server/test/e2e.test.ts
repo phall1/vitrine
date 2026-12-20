@@ -3,26 +3,36 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { request as httpRequest } from "node:http";
 import { type Server, freePort, startServer, started } from "./harness";
 
 const BOOT = "vt_test_bootstrap_" + crypto.randomUUID().replace(/-/g, "");
 const SANDBOX_CSP = "sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads";
+/** Proxy identities (Tailscale/Access) are emails; alice's token uses the same principal. */
+const ALICE = "alice@example.com";
+/** Like the local target: APP_ORIGIN is the tailnet name `tailscale serve` forwards as Host. */
+const TAILNET_ORIGIN = "https://vitrine.tailnet.example:8446";
 
 let main: Server;
 let split: Server;
+let tailnet: Server;
 let alice = "";
 let bob = "";
 
 type Json = Record<string, any>;
 
-async function call(method: string, path: string, opts: { token?: string; body?: unknown; headers?: Record<string, string>; base?: string } = {}) {
+async function call(
+  method: string,
+  path: string,
+  opts: { token?: string; body?: unknown; raw?: string; headers?: Record<string, string>; base?: string } = {},
+) {
   const headers: Record<string, string> = { ...opts.headers };
   if (opts.token) headers.authorization = `Bearer ${opts.token}`;
   if (opts.body !== undefined) headers["content-type"] = "application/json";
   const res = await fetch((opts.base ?? main.url) + path, {
     method,
     headers,
-    body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
+    body: opts.raw ?? (opts.body === undefined ? undefined : JSON.stringify(opts.body)),
     redirect: "manual",
   });
   const text = await res.text();
@@ -37,13 +47,14 @@ const page = (body: string) =>
   `<!doctype html>\n<html><head><meta charset="utf-8"><title>t</title><link rel="stylesheet" href="style.css"></head><body>${body}</body></html>`;
 
 beforeAll(async () => {
-  const splitPort = await freePort();
-  [main, split] = await Promise.all([
-    startServer({ BOOTSTRAP_TOKEN: BOOT, TRUST_TAILSCALE_HEADERS: "1" }),
+  const [mainPort, splitPort] = [await freePort(), await freePort()];
+  [main, split, tailnet] = await Promise.all([
+    startServer({ BOOTSTRAP_TOKEN: BOOT, TRUST_TAILSCALE_HEADERS: "1", APP_ORIGIN: `http://127.0.0.1:${mainPort}` }, mainPort),
     startServer({ BOOTSTRAP_TOKEN: BOOT, CONTENT_ORIGIN: `http://localhost:${splitPort}`, APP_ORIGIN: `http://127.0.0.1:${splitPort}` }, splitPort),
+    startServer({ BOOTSTRAP_TOKEN: BOOT, TRUST_TAILSCALE_HEADERS: "1", APP_ORIGIN: TAILNET_ORIGIN }),
   ]);
   for (const who of ["alice", "bob"]) {
-    const r = await call("POST", "/api/v1/tokens", { token: BOOT, body: { name: `${who}-laptop`, principal: who } });
+    const r = await call("POST", "/api/v1/tokens", { token: BOOT, body: { name: `${who}-laptop`, principal: who === "alice" ? ALICE : who } });
     expect(r.status).toBe(201);
     if (who === "alice") alice = r.json.token;
     else bob = r.json.token;
@@ -59,7 +70,7 @@ describe("auth", () => {
     expect((await call("POST", "/api/v1/artifacts", { body: { files: [] } })).json.error).toBe("unauthorized");
     expect((await call("GET", "/api/v1/artifacts", { token: "vt_nope" })).status).toBe(401);
     const me = await call("GET", "/api/v1/whoami", { token: alice });
-    expect(me.json).toMatchObject({ principal: "alice", admin: false });
+    expect(me.json).toMatchObject({ principal: ALICE, admin: false });
     expect((await call("POST", "/api/v1/tokens", { token: alice, body: { name: "x" } })).status).toBe(403);
   });
 
@@ -106,7 +117,7 @@ describe("artifact lifecycle", () => {
     id = r.json.artifact.id;
     v1 = live = r.json.artifact.live_version;
     expect(v1).toMatch(/^v_[0-9A-Z]{26}$/);
-    expect(r.json.artifact).toMatchObject({ title: "Lifecycle", icon: "chart", owner: "alice", visibility: "private" });
+    expect(r.json.artifact).toMatchObject({ title: "Lifecycle", icon: "chart", owner: ALICE, visibility: "private" });
     // compact by default: no manifest, urls once at the top level
     expect(r.json.version).toMatchObject({ id: v1, label: "first", file_count: 3, parent_version: null });
     expect(r.json.version.files).toBeUndefined();
@@ -332,9 +343,9 @@ describe("artifact lifecycle", () => {
     expect(r.text.startsWith("<!doctype html>")).toBe(true);
     expect(r.text).toContain("<head><script data-vitrine-bridge>");
     expect(r.text).toContain("const N=null,");
-    // bridge nonce from ?vn= is injected and the body is never cached; malformed nonces are ignored
-    const vn = "n0nce_" + "a".repeat(20);
-    const withNonce = await call("GET", `/a/${id}/${v1}/?vn=${vn}`);
+    // the viewer's bridge nonce (?vn=) is injected and the body is never cached; malformed nonces are ignored
+    const vn = /"vn":"([^"]+)"/.exec((await call("GET", `/v/${id}`)).text)![1];
+    const withNonce = await call("GET", `/a/${id}/live/?vn=${vn}`);
     expect(withNonce.text).toContain(`const N="${vn}",`);
     expect(withNonce.headers.get("cache-control")).toBe("no-store");
     expect(withNonce.headers.get("etag")).toBeNull();
@@ -354,18 +365,18 @@ describe("artifact lifecycle", () => {
   });
 
   test("viewer page embeds a sandboxed iframe without allow-same-origin", async () => {
-    const r = await call("GET", `/v/${id}`, { headers: { "tailscale-user-login": "alice" } });
+    const r = await call("GET", `/v/${id}`, { headers: { "tailscale-user-login": ALICE } });
     expect(r.status).toBe(200);
     expect(r.text).toContain(`"sandbox":"${SANDBOX_CSP.replace("sandbox ", "")}"`);
     expect(r.text).not.toContain("allow-same-origin");
-    expect(r.text).toContain(`"viewer":{"id":"alice","isOwner":true,"canWrite":true}`);
+    expect(r.text).toContain(`"viewer":{"id":"${ALICE}","isOwner":true,"canWrite":true}`);
     expect(r.headers.get("x-frame-options")).toBe("DENY");
     expect(r.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
     expect(r.text).toMatch(new RegExp(`/a/${id}/v_[0-9A-Z]{26}~\\d+~`));
   });
 
   test("ambient (Tailscale) credentials need same-origin for writes", async () => {
-    const ts = { "tailscale-user-login": "alice" };
+    const ts = { "tailscale-user-login": ALICE };
     const files = [{ path: "index.html", content: "<p>ts</p>" }];
     const noOrigin = await call("POST", "/api/v1/artifacts", { headers: ts, body: { files } });
     expect(noOrigin.status).toBe(403);
@@ -373,7 +384,7 @@ describe("artifact lifecycle", () => {
     expect(nullOrigin.status).toBe(403);
     const same = await call("POST", "/api/v1/artifacts", { headers: { ...ts, origin: main.url }, body: { files } });
     expect(same.status).toBe(201);
-    expect(same.json.artifact.owner).toBe("alice");
+    expect(same.json.artifact.owner).toBe(ALICE);
     expect((await call("GET", "/", { headers: ts })).text).toContain("Lifecycle");
   });
 
@@ -382,6 +393,129 @@ describe("artifact lifecycle", () => {
     expect((await call("DELETE", `/api/v1/artifacts/${id}`, { token: alice })).json).toEqual({ deleted: true, id });
     expect((await call("GET", `/api/v1/artifacts/${id}`, { token: alice })).status).toBe(404);
     expect((await call("GET", `/a/${id}/live/`)).status).toBe(404);
+  });
+});
+
+describe("security: hosts, proxy identity, CSRF, bridge nonce, input validation", () => {
+  /** Raw HTTP so the Host header can be forged (fetch never lets you). */
+  const raw = (server: Server, path: string, opts: { method?: string; host?: string; headers?: Record<string, string>; body?: string } = {}) =>
+    new Promise<{ status: number; headers: Record<string, string | string[] | undefined>; json: Json; text: string }>((resolve, reject) => {
+      const req = httpRequest(
+        { host: "127.0.0.1", port: server.port, path, method: opts.method ?? "GET", headers: { host: opts.host ?? `127.0.0.1:${server.port}`, ...opts.headers } },
+        (res) => {
+          let text = "";
+          res.on("data", (d) => (text += d));
+          res.on("end", () => {
+            let json: Json = {};
+            try {
+              json = JSON.parse(text);
+            } catch {}
+            resolve({ status: res.statusCode!, headers: res.headers, json, text });
+          });
+        },
+      );
+      req.on("error", reject);
+      req.end(opts.body);
+    });
+  const tailnetHost = new URL(TAILNET_ORIGIN).host;
+  const ts = (login: string) => ({ "tailscale-user-login": login });
+
+  test("host allowlist: spoofed / rebound Host is rejected (421)", async () => {
+    for (const server of [main, split, tailnet]) {
+      const r = await raw(server, "/api/v1/health", { host: "evil.example" });
+      expect(r.status).toBe(421);
+      expect(r.json.error).toBe("misdirected");
+    }
+    expect((await raw(tailnet, "/api/v1/health", { host: "vitrine.tailnet.example" })).status).toBe(421); // port matters
+    expect((await raw(tailnet, "/api/v1/health", { host: tailnetHost })).status).toBe(200);
+    expect((await raw(tailnet, "/api/v1/health")).status).toBe(200); // loopback: token-only, see below
+  });
+
+  test("Tailscale identity only on APP_ORIGIN's host; loopback is token-only", async () => {
+    const viaTailnet = await raw(tailnet, "/api/v1/whoami", { host: tailnetHost, headers: ts(ALICE) });
+    expect(viaTailnet.json).toMatchObject({ principal: ALICE, via: "tailscale" });
+    expect((await raw(tailnet, "/api/v1/whoami", { headers: ts(ALICE) })).status).toBe(401);
+    expect((await raw(tailnet, "/api/v1/whoami", { headers: { authorization: `Bearer ${BOOT}` } })).json.principal).toBe("admin");
+  });
+
+  test("a proxy identity can never be admin or a token-only principal", async () => {
+    for (const login of ["admin", "bob"]) {
+      expect((await raw(tailnet, "/api/v1/whoami", { host: tailnetHost, headers: ts(login) })).status).toBe(401);
+      expect((await call("GET", "/api/v1/whoami", { headers: ts(login) })).status).toBe(401);
+    }
+    const tokens = await raw(tailnet, "/api/v1/tokens", { host: tailnetHost, headers: ts("admin") });
+    expect(tokens.status).toBe(401);
+  });
+
+  test("ambient writes compare Origin with APP_ORIGIN, never the request URL", async () => {
+    const login = await call("POST", "/login", {
+      headers: { "content-type": "application/x-www-form-urlencoded", origin: main.url },
+      raw: new URLSearchParams({ token: alice }).toString(),
+    });
+    const cookie = `vitrine_token=${/vitrine_token=([^;]+)/.exec(login.headers.get("set-cookie") ?? "")![1]}`;
+    const body = JSON.stringify({ files: [{ path: "index.html", content: "<p>x</p>" }] });
+    const post = (host: string, origin: string) =>
+      raw(main, "/api/v1/artifacts", { method: "POST", host, headers: { cookie, origin, "content-type": "application/json" }, body });
+    // Host and Origin agree, but neither is APP_ORIGIN (http://127.0.0.1:<port>): a rebound or aliased name
+    const alias = `localhost:${main.port}`;
+    expect((await post(alias, `http://${alias}`)).status).toBe(403);
+    expect((await post(`127.0.0.1:${main.port}`, main.url)).status).toBe(201);
+  });
+
+  test("login and logout need same-origin; login mints a revocable session; logout revokes it", async () => {
+    const t = await call("POST", "/api/v1/tokens", { token: BOOT, body: { name: "dave", principal: "dave" } });
+    const form = (token: string) => new URLSearchParams({ token }).toString();
+    const login = (headers: Record<string, string>) =>
+      call("POST", "/login", { headers: { "content-type": "application/x-www-form-urlencoded", ...headers }, raw: form(t.json.token) });
+    expect((await login({ origin: "https://evil.example" })).status).toBe(403);
+    expect((await login({})).status).toBe(403);
+    expect((await login({ "sec-fetch-site": "cross-site" })).status).toBe(403);
+    const ok = await login({ origin: main.url });
+    expect(ok.status).toBe(303);
+    const session = /vitrine_token=([^;]+)/.exec(ok.headers.get("set-cookie") ?? "")![1];
+    expect(session).not.toBe(t.json.token);
+    const cookie = { cookie: `vitrine_token=${session}` };
+    expect((await call("GET", "/api/v1/whoami", { headers: cookie })).json).toMatchObject({ principal: "dave", via: "cookie" });
+    // cross-site logout is refused (and leaves the session alone)
+    expect((await call("POST", "/logout", { headers: { ...cookie, origin: "https://evil.example" } })).status).toBe(403);
+    expect((await call("POST", "/logout", { headers: { "sec-fetch-site": "cross-site" } })).status).toBe(403);
+    expect((await call("GET", "/api/v1/whoami", { headers: cookie })).status).toBe(200);
+    const out = await call("POST", "/logout", { headers: { ...cookie, origin: main.url } });
+    expect(out.status).toBe(303);
+    expect((await call("GET", "/api/v1/whoami", { headers: cookie })).status).toBe(401);
+    expect((await call("GET", "/api/v1/whoami", { token: t.json.token })).status).toBe(200); // the pasted token survives
+    // a session dies with the token it was minted from
+    const again = /vitrine_token=([^;]+)/.exec((await login({ origin: main.url })).headers.get("set-cookie") ?? "")![1];
+    expect((await call("GET", "/api/v1/whoami", { headers: { cookie: `vitrine_token=${again}` } })).status).toBe(200);
+    await call("DELETE", `/api/v1/tokens/${t.json.id}`, { token: BOOT });
+    expect((await call("GET", "/api/v1/whoami", { headers: { cookie: `vitrine_token=${again}` } })).status).toBe(401);
+  });
+
+  test("bridge nonce: only a viewer-minted nonce for that artifact/version is injected", async () => {
+    const mk = async () =>
+      (await call("POST", "/api/v1/artifacts", { token: alice, body: { visibility: "unlisted", files: [{ path: "index.html", content: "<p>n</p>" }] } })).json
+        .artifact.id as string;
+    const [a, b] = [await mk(), await mk()];
+    const vnA = /"vn":"([^"]+)"/.exec((await call("GET", `/v/${a}`)).text)![1];
+    expect((await call("GET", `/a/${a}/live/?vn=${vnA}`)).text).toContain(`const N="${vnA}",`);
+    // A's nonce handed to B's page, or any self-made well-formed value, is never injected
+    expect((await call("GET", `/a/${b}/live/?vn=${vnA}`)).text).toContain("const N=null,");
+    expect((await call("GET", `/a/${a}/live/?vn=${"a".repeat(32)}`)).text).toContain("const N=null,");
+  });
+
+  test("content_type must be a strict media type (400 invalid_content_type)", async () => {
+    const files = (content_type: string) => [{ path: "index.html", content: "<p>x</p>", content_type }];
+    const badCt = await call("POST", "/api/v1/artifacts", { token: alice, body: { files: files("text/html\r\nSet-Cookie: a=1") } });
+    expect(badCt.status).toBe(400);
+    expect(badCt.json.error).toBe("invalid_content_type");
+    expect((await call("POST", "/api/v1/artifacts", { token: alice, body: { files: files("text/html; charset=utf-8") } })).status).toBe(201);
+  });
+
+  test("a malformed cursor is 400, not 500", async () => {
+    for (const cur of ["e30", "WzFd", "bnVsbA", "WzEsMl0", "!!!"]) {
+      const r = await call("GET", `/api/v1/artifacts?cursor=${cur}`, { token: alice });
+      expect({ cur, status: r.status }).toEqual({ cur, status: 400 });
+    }
   });
 });
 
@@ -504,7 +638,7 @@ describe("MCP (real client over streamable HTTP)", () => {
     });
     expect(pub.isError).toBeFalsy();
     const { artifact, version, urls } = parse(pub);
-    expect(artifact.owner).toBe("alice");
+    expect(artifact.owner).toBe(ALICE);
     expect(urls.viewer).toBe(`${main.url}/v/${artifact.id}`);
     expect(version.files).toBeUndefined();
     // descriptions stay short; shared rules live in the server instructions

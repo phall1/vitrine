@@ -7,11 +7,21 @@ Rules for agents (concurrency, sizes, isolation): `GET /api/v1/guide` ([GUIDE.md
 
 - Agents: `Authorization: Bearer vt_<secret>`. An invalid or revoked bearer is always `401`.
 - `BOOTSTRAP_TOKEN` (server secret), when set, authenticates as principal `admin`.
-- Browsers: `POST /login` with a token sets an HttpOnly `SameSite=Strict` cookie on the app origin.
-- `TRUST_TAILSCALE_HEADERS=1`: `Tailscale-User-Login` is the principal (only behind `tailscale serve` on loopback).
-- Cloudflare Access: if `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` are set, a valid `Cf-Access-Jwt-Assertion` → its `email`.
+- Browsers: `POST /login` with a token mints a separate login-session token (`ses_…`, 30 days, revoked
+  by `POST /logout` and by revoking the token it came from) and sets it as an HttpOnly `SameSite=Strict`
+  cookie on the app origin. `/login` and `/logout` always require same-origin (`Origin` = `APP_ORIGIN`,
+  or `Sec-Fetch-Site: same-origin` when no `Origin` is sent), else `403`.
+- `TRUST_TAILSCALE_HEADERS=1`: `Tailscale-User-Login` is the principal, only on requests whose `Host` is
+  `APP_ORIGIN`'s host (what `tailscale serve` forwards); loopback hosts are token-only.
+- Cloudflare Access: if `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` are set, a valid `Cf-Access-Jwt-Assertion`
+  (RS256, `aud`, `iss` = `https://<ACCESS_TEAM_DOMAIN>`, `exp` required, `nbf` honored) → its `email`.
+- Tailscale and Access identities must look like `user@domain`. `admin` and principals without `@` are
+  reserved for tokens, so a proxy identity can never be the bootstrap admin.
 - Cookie / Tailscale / Access credentials are *ambient*: non-GET requests carrying them must come from
-  the app origin (`Origin` matches or `Sec-Fetch-Site: same-origin`), else `403`.
+  the app origin (`Origin` = `APP_ORIGIN`, never the request's own URL; or `Sec-Fetch-Site: same-origin`
+  without `Origin`), else `403`.
+- Host allowlist: when `APP_ORIGIN` is set or Tailscale headers are trusted, a request whose `Host` is not
+  `APP_ORIGIN`'s or `CONTENT_ORIGIN`'s host (or a loopback name, token-only) is `421 misdirected`.
 - Reads of `unlisted`/`public` artifacts need no auth. Writes always do.
 - `/mcp` accepts bearer tokens only.
 
@@ -21,7 +31,8 @@ Rules for agents (concurrency, sizes, isolation): `GET /api/v1/guide` ([GUIDE.md
 
 | status | code | details |
 |---|---|---|
-| 400 | `invalid_request` | bad JSON / field / path |
+| 400 | `invalid_request` | bad JSON / field / path / cursor |
+| 400 | `invalid_content_type` | `index` (a `files[i].content_type` that is not a media type) |
 | 400 | `missing_index` | version without `index.html` |
 | 400 | `base_version_required` | `live_version` |
 | 401 | `unauthorized` | |
@@ -32,6 +43,7 @@ Rules for agents (concurrency, sizes, isolation): `GET /api/v1/guide` ([GUIDE.md
 | 409 | `conflict` | `live_version` |
 | 409 | `not_a_number` | storage `incr` on a non-number value |
 | 413 | `payload_too_large` | `limits` |
+| 421 | `misdirected` | `Host` is not one of this server's origins |
 | 422 | `edit_failed` | `index`, `reason` (`not_found`/`ambiguous`), `matches`, `path` |
 | 500 | `internal` | |
 

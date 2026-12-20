@@ -1,9 +1,11 @@
 import type { Context, MiddlewareHandler } from "hono";
 import { getCookie } from "hono/cookie";
 import type { AppEnv, Env, Principal } from "./env";
-import { ApiError, b64urlDecode, safeEqual, sha256Hex } from "./util";
+import { ApiError, b64urlDecode, nowIso, safeEqual, sha256Hex } from "./util";
 
 export const SESSION_COOKIE = "vitrine_token";
+/** Login sessions are revocable tokens with this id prefix, minted by POST /login. */
+export const SESSION_PREFIX = "ses_";
 
 function isAdmin(env: Env, principal: string): boolean {
   if (principal === "admin") return true;
@@ -16,15 +18,68 @@ function isAdmin(env: Env, principal: string): boolean {
 
 const truthy = (v?: string) => v === "1" || v === "true" || v === "yes";
 
-/** Resolves a bearer/cookie token to a principal, or null if unknown/revoked. */
-export async function principalForToken(env: Env, token: string): Promise<{ principal: string; bootstrap: boolean } | null> {
-  if (env.BOOTSTRAP_TOKEN && safeEqual(token, env.BOOTSTRAP_TOKEN)) return { principal: "admin", bootstrap: true };
+export interface TokenMatch {
+  principal: string;
+  bootstrap: boolean;
+  /** Token row id (`tok_…`/`ses_…`), or "bootstrap". */
+  id: string;
+  /** For login sessions: the token the session was minted from. */
+  parent: string | null;
+}
+
+/**
+ * Resolves a bearer/cookie token to a principal, or null if unknown, revoked or expired.
+ * A login session also dies with the token it was minted from.
+ */
+export async function principalForToken(env: Env, token: string): Promise<TokenMatch | null> {
+  if (env.BOOTSTRAP_TOKEN && safeEqual(token, env.BOOTSTRAP_TOKEN)) {
+    return { principal: "admin", bootstrap: true, id: "bootstrap", parent: null };
+  }
   if (!token.startsWith("vt_")) return null;
   const hash = await sha256Hex(token);
-  const row = await env.DB.prepare("SELECT principal FROM tokens WHERE secret_hash = ? AND revoked_at IS NULL")
-    .bind(hash)
-    .first<{ principal: string }>();
-  return row ? { principal: row.principal, bootstrap: false } : null;
+  const row = await env.DB.prepare(
+    `SELECT t.id, t.principal, s.parent_id FROM tokens t
+       LEFT JOIN token_sessions s ON s.token_id = t.id LEFT JOIN tokens p ON p.id = s.parent_id
+     WHERE t.secret_hash = ? AND t.revoked_at IS NULL
+       AND (s.token_id IS NULL OR (s.expires_at > ? AND (s.parent_id = 'bootstrap' OR (p.id IS NOT NULL AND p.revoked_at IS NULL))))`,
+  )
+    .bind(hash, nowIso())
+    .first<{ id: string; principal: string; parent_id: string | null }>();
+  return row ? { principal: row.principal, bootstrap: false, id: row.id, parent: row.parent_id } : null;
+}
+
+// ---- hosts ----
+
+const LOOPBACK_HOSTNAMES = new Set(["localhost", "127.0.0.1", "[::1]"]);
+const isLoopback = (hostname: string) => LOOPBACK_HOSTNAMES.has(hostname);
+
+/**
+ * Host allowlist (DNS rebinding / Host spoofing). Enforced whenever APP_ORIGIN is set or Tailscale
+ * headers are trusted: only APP_ORIGIN's and CONTENT_ORIGIN's hosts are served, plus loopback names
+ * (dev on localhost, and agents calling the local target on 127.0.0.1 — where ambient Tailscale
+ * identity is never honored, see `trustsTailscale`).
+ */
+export function hostAllowed(env: Env, url: URL): boolean {
+  const trust = truthy(env.TRUST_TAILSCALE_HEADERS);
+  if (!env.APP_ORIGIN && !trust) return true;
+  const hosts = [env.APP_ORIGIN, env.CONTENT_ORIGIN].filter((o): o is string => !!o).map((o) => new URL(o).host);
+  if (hosts.includes(url.host)) return true;
+  if (!isLoopback(url.hostname)) return false;
+  return trust || !env.APP_ORIGIN || isLoopback(new URL(env.APP_ORIGIN).hostname);
+}
+
+/** Tailscale identity headers count only on APP_ORIGIN's exact host (the name `tailscale serve` forwards). */
+function trustsTailscale(env: Env, url: URL): boolean {
+  return truthy(env.TRUST_TAILSCALE_HEADERS) && !!env.APP_ORIGIN && new URL(env.APP_ORIGIN).host === url.host;
+}
+
+/**
+ * Identities from a proxy (Tailscale login, Access email) are emails. `admin` and every principal
+ * without `@` are reserved for tokens, so a proxy identity can never become the bootstrap admin
+ * or a token-only principal.
+ */
+export function isProxyIdentity(login: string): boolean {
+  return login.length <= 256 && /^[^@\s\u0000-\u001f\u007f]+@[^@\s\u0000-\u001f\u007f]+$/.test(login);
 }
 
 function make(env: Env, principal: string, via: Principal["via"], ambient: boolean): Principal {
@@ -53,15 +108,15 @@ export async function resolvePrincipal(c: Context<AppEnv>, opts: { bearerOnly?: 
     if (found) return make(env, found.principal, "cookie", true);
   }
 
-  if (truthy(env.TRUST_TAILSCALE_HEADERS)) {
+  if (trustsTailscale(env, new URL(c.req.url))) {
     const login = c.req.header("tailscale-user-login");
-    if (login) return make(env, login, "tailscale", true);
+    if (login && isProxyIdentity(login)) return make(env, login, "tailscale", true);
   }
 
   const jwt = c.req.header("cf-access-jwt-assertion");
   if (jwt && env.ACCESS_TEAM_DOMAIN && env.ACCESS_AUD) {
     const email = await verifyAccessJwt(env, jwt);
-    if (email) return make(env, email, "access", true);
+    if (email && isProxyIdentity(email)) return make(env, email, "access", true);
   }
   return null;
 }
@@ -75,13 +130,20 @@ export function assertSameOriginForAmbient(c: Context<AppEnv>, auth: Principal |
   if (!auth?.ambient) return;
   const method = c.req.method;
   if (method === "GET" || method === "HEAD" || method === "OPTIONS") return;
-  const site = c.req.header("sec-fetch-site");
+  assertSameOrigin(c, "cross-origin request with ambient credentials rejected; use a bearer token");
+}
+
+/**
+ * The request must come from a page on the app origin: `Origin` equal to APP_ORIGIN (never the
+ * request URL, whose Host a rebinding attacker controls), or, when a browser sends no Origin,
+ * `Sec-Fetch-Site: same-origin`. Without APP_ORIGIN the request origin is the only reference;
+ * the host allowlist then keeps Tailscale identity off (see `trustsTailscale`).
+ */
+export function assertSameOrigin(c: Context<AppEnv>, message = "cross-origin request rejected"): void {
+  const expected = c.env.APP_ORIGIN ? new URL(c.env.APP_ORIGIN).origin : new URL(c.req.url).origin;
   const origin = c.req.header("origin");
-  const allowed = new Set([new URL(c.req.url).origin]);
-  if (c.env.APP_ORIGIN) allowed.add(new URL(c.env.APP_ORIGIN).origin);
-  const originOk = origin ? allowed.has(origin) : false;
-  if (originOk || (site === "same-origin" && origin !== "null")) return;
-  throw new ApiError(403, "forbidden", "cross-origin request with ambient credentials rejected; use a bearer token");
+  if (origin ? origin === expected : c.req.header("sec-fetch-site") === "same-origin") return;
+  throw new ApiError(403, "forbidden", message);
 }
 
 /** Middleware: resolves principal into c.var.auth (null when anonymous). */
@@ -106,7 +168,7 @@ export function requireAdmin(c: Context<AppEnv>): Principal {
 
 // ---- Cloudflare Access ----
 
-type Jwk = JsonWebKey & { kid?: string };
+export type Jwk = JsonWebKey & { kid?: string };
 let jwksCache: { at: number; keys: Jwk[] } | null = null;
 
 async function accessKeys(env: Env): Promise<Jwk[]> {
@@ -118,18 +180,27 @@ async function accessKeys(env: Env): Promise<Jwk[]> {
   return body.keys;
 }
 
-async function verifyAccessJwt(env: Env, token: string): Promise<string | null> {
+/** Claims an Access JWT must carry: our AUD, our team's issuer, a numeric exp in the future, nbf (if any) passed. */
+function accessClaimsValid(env: Env, payload: Record<string, unknown>, now = Date.now() / 1000): boolean {
+  const aud = Array.isArray(payload.aud) ? payload.aud : [payload.aud];
+  if (!aud.includes(env.ACCESS_AUD)) return false;
+  if (payload.iss !== `https://${env.ACCESS_TEAM_DOMAIN}`) return false;
+  if (typeof payload.exp !== "number" || payload.exp <= now) return false;
+  if (payload.nbf !== undefined && (typeof payload.nbf !== "number" || payload.nbf > now)) return false;
+  return true;
+}
+
+/** Verifies a Cloudflare Access JWT and returns its email. `keys` overrides the team JWKS (tests). */
+export async function verifyAccessJwt(env: Env, token: string, keys?: Jwk[]): Promise<string | null> {
   try {
     const [h, p, s] = token.split(".");
     const header = JSON.parse(new TextDecoder().decode(b64urlDecode(h)));
     const payload = JSON.parse(new TextDecoder().decode(b64urlDecode(p)));
-    const jwk = (await accessKeys(env)).find((k) => k.kid === header.kid);
+    const jwk = (keys ?? (await accessKeys(env))).find((k) => k.kid === header.kid);
     if (!jwk || header.alg !== "RS256") return null;
     const key = await crypto.subtle.importKey("jwk", jwk, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"]);
     const ok = await crypto.subtle.verify("RSASSA-PKCS1-v1_5", key, b64urlDecode(s), new TextEncoder().encode(`${h}.${p}`));
-    if (!ok) return null;
-    const aud = Array.isArray(payload.aud) ? payload.aud : [payload.aud];
-    if (!aud.includes(env.ACCESS_AUD) || payload.exp * 1000 < Date.now()) return null;
+    if (!ok || !payload || typeof payload !== "object" || !accessClaimsValid(env, payload)) return null;
     return typeof payload.email === "string" ? payload.email : null;
   } catch {
     return null;

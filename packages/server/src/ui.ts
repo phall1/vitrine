@@ -1,12 +1,12 @@
 // Server-rendered viewer UI: / (collection), /explore, /v/<id>, /login.
 import { Hono, type Context } from "hono";
-import { deleteCookie, setCookie } from "hono/cookie";
-import { SESSION_COOKIE, authMiddleware, principalForToken } from "./auth";
-import { SANDBOX, appOrigin, contentOrigin, signSegment } from "./content";
+import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import { SESSION_COOKIE, SESSION_PREFIX, assertSameOrigin, authMiddleware, principalForToken } from "./auth";
+import { SANDBOX, appOrigin, contentOrigin, mintBridgeNonce, signSegment } from "./content";
 import type { AppEnv } from "./env";
 import { type ArtifactRow, canView, getArtifact, getVersion, isOwner } from "./store";
 import { viewerInfo } from "./storage";
-import { escapeHtml } from "./util";
+import { escapeHtml, nowIso, randomToken, sha256Hex, ulid } from "./util";
 
 // ---- tiny escaping template ----
 
@@ -70,6 +70,7 @@ a.btn{font:12px var(--mono);text-decoration:none;border:1px solid var(--rule);pa
 .stage{flex:1;padding:clamp(8px,1.4vw,18px);background:var(--paper-2);display:flex;min-height:0}
 .glass{flex:1;border:1px solid var(--ink);box-shadow:0 0 0 5px var(--paper),0 0 0 6px var(--brass),0 18px 50px -20px rgba(0,0,0,.45);background:#fff;display:flex;min-height:0}
 .glass iframe{flex:1;border:0;width:100%;height:100%;background:#fff}
+.privacy{margin:0;padding:4px clamp(12px,2vw,24px);color:var(--muted);background:var(--paper-2);border-top:1px solid var(--rule);font-size:11px}
 .notice{max-width:560px;margin:12vh auto;text-align:center}
 .notice h1{font-weight:400;font-style:italic;font-size:42px;margin:0 0 8px}
 @media (max-width:640px){.empty{grid-template-columns:1fr}.case-ill{width:140px}header.mast{flex-wrap:wrap;gap:14px}}
@@ -213,21 +214,54 @@ ${err ? h`<p class="err">That token was not accepted.</p>` : ""}
   });
 });
 
+const SESSION_SECONDS = 30 * 86400;
+
+/**
+ * The cookie never holds the pasted token: login mints a session token (ses_…) that expires with the
+ * cookie, dies with its parent token, and is revoked by logout.
+ */
+async function mintSession(c: Context<AppEnv>, found: { principal: string; id: string; parent: string | null }): Promise<string> {
+  const secret = randomToken("vt_");
+  const id = `${SESSION_PREFIX}${ulid()}`;
+  const now = nowIso();
+  const expires = new Date(Date.now() + SESSION_SECONDS * 1000).toISOString();
+  await c.env.DB.batch([
+    c.env.DB.prepare("INSERT INTO tokens (id, secret_hash, principal, name, created_at) VALUES (?, ?, ?, 'login session', ?)").bind(
+      id,
+      await sha256Hex(secret),
+      found.principal,
+      now,
+    ),
+    c.env.DB.prepare("INSERT INTO token_sessions (token_id, parent_id, expires_at) VALUES (?, ?, ?)").bind(id, found.parent ?? found.id, expires),
+  ]);
+  return secret;
+}
+
+// Login and logout always need same-origin (login CSRF: a foreign page must not sign you in as someone else).
 ui.post("/login", async (c) => {
+  assertSameOrigin(c);
   const form = await c.req.formData();
   const token = String(form.get("token") ?? "").trim();
-  if (!token || !(await principalForToken(c.env, token))) return c.redirect("/login?error=1", 303);
-  setCookie(c, SESSION_COOKIE, token, {
+  const found = token ? await principalForToken(c.env, token) : null;
+  if (!found) return c.redirect("/login?error=1", 303);
+  setCookie(c, SESSION_COOKIE, await mintSession(c, found), {
     httpOnly: true,
     sameSite: "Strict",
     secure: new URL(c.req.url).protocol === "https:" || appOrigin(c).startsWith("https:"),
     path: "/",
-    maxAge: 30 * 86400,
+    maxAge: SESSION_SECONDS,
   });
   return c.redirect("/", 303);
 });
 
-ui.post("/logout", (c) => {
+ui.post("/logout", async (c) => {
+  assertSameOrigin(c);
+  const cookie = getCookie(c, SESSION_COOKIE);
+  if (cookie) {
+    await c.env.DB.prepare("UPDATE tokens SET revoked_at = ? WHERE secret_hash = ? AND substr(id, 1, 4) = ? AND revoked_at IS NULL")
+      .bind(nowIso(), await sha256Hex(cookie), SESSION_PREFIX)
+      .run();
+  }
   deleteCookie(c, SESSION_COOKIE, { path: "/" });
   return c.redirect("/", 303);
 });
@@ -252,11 +286,14 @@ if(cp)cp.addEventListener('click',async()=>{await navigator.clipboard.writeText(
 const kv='/api/v1/artifacts/'+cfg.id+'/kv';
 const CODES={read_only:'read_only',unauthorized:'unauthorized',forbidden:'read_only',not_found:'not_found',payload_too_large:'too_large',invalid_request:'invalid',not_a_number:'not_a_number'};
 const fail=(code,msg)=>Object.assign(new Error(msg),{code});
-// Storage bridge nonce: fresh per frame load. The frame src carries it; the content server injects it
-// into the page's bridge; only messages echoing the current nonce are answered. When the frame
-// navigates on its own (second load event) the nonce is rotated, so the new page is refused.
+// Storage bridge nonce: minted by the server for this artifact/version and this page load. The frame
+// src carries it; the content server injects it only if it verifies for that artifact/version; only
+// messages echoing the current nonce are answered. When the frame navigates on its own (second load
+// event) the nonce is rotated to a random value the server never injects, so the new page is refused.
+// Replies go to '*': the frame is always sandboxed into an opaque ("null") origin
+// on both targets and no concrete targetOrigin would match; e.source + the nonce scope the reply.
 const rnd=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
-let vn=rnd(),loads=0;
+let vn=cfg.vn,loads=0;
 const frame=document.createElement('iframe');
 frame.id='case';frame.setAttribute('sandbox',cfg.sandbox);frame.setAttribute('allow','fullscreen; clipboard-write');
 frame.setAttribute('referrerpolicy','no-referrer');frame.title=cfg.title;
@@ -290,8 +327,11 @@ addEventListener('message',async e=>{
   if(e.source!==frame.contentWindow)return;
   const d=e.data;if(!d||d.vitrine!==1||typeof d.op!=='string')return;
   let reply;
-  if(d.nonce!==vn)reply={ok:false,code:'forbidden',error:'vitrine.storage refused: this page was not loaded by the viewer (navigated inside the frame?)'};
+  const refused={ok:false,code:'forbidden',error:'vitrine.storage refused: this page was not loaded by the viewer (navigated inside the frame?)'};
+  if(d.nonce!==vn)reply=refused;
   else try{reply={ok:true,result:await op(d)}}catch(err){reply={ok:false,code:err&&err.code||'error',error:String(err&&err.message||err)}}
+  // the frame may have navigated while the call ran: never hand the result to the next page
+  if(d.nonce!==vn)reply=refused;
   e.source.postMessage(Object.assign({vitrine:1,id:d.id},reply),'*');
 });`;
 
@@ -321,6 +361,7 @@ ui.get("/v/:id", async (c) => {
     title: a.title,
     viewerUrl: `${appOrigin(c)}/v/${a.id}`,
     viewer: viewerInfo(a, auth),
+    vn: await mintBridgeNonce(c.env, a.id, v.id),
   }).replace(/</g, "\\u003c");
   const verOpts = versions.map(
     (x) =>
@@ -341,6 +382,7 @@ ui.get("/v/:id", async (c) => {
 <div class="ctl"><select id="ver" title="Version">${verOpts}</select>${visCtl}
 <button class="ghost" id="copy" type="button">copy link</button><a class="btn" href="${src}" target="_blank" rel="noopener noreferrer">open raw ↗</a></div></div>
 <div class="stage"><div class="glass" id="glass"><noscript><p class="notice">The viewer needs JavaScript. <a href="${src}">Open the artifact raw</a>.</p></noscript></div></div>
+${auth ? h`<p class="privacy mono" id="privacy">this artifact can see your identity: ${auth.principal}</p>` : ""}
 <script type="application/json" id="cfg" nonce="${n}">${new Raw(cfg)}</script>`,
   });
 });

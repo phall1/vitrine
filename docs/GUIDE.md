@@ -46,6 +46,8 @@ claude mcp add --transport http vitrine "$VITRINE_URL/mcp" --header "Authorizati
   `.jpg`, `.webp`, `.woff2`, `.wasm`, …). Unknown extensions are served as `application/octet-stream`.
 - Text files go as `{"path", "content"}` (UTF-8). Binary files go as
   `{"path", "content": "<base64>", "encoding": "base64"}`.
+- Override the type with `"content_type": "type/subtype; param=value"` only when the extension is wrong;
+  anything that is not a plain media type is `400 invalid_content_type`.
 - Directory URLs serve `index.html` inside them, so `docs/` serves `docs/index.html`.
 - Files are stored content-addressed (sha256); re-sending an unchanged file costs nothing.
 
@@ -69,6 +71,10 @@ Artifact pages run sandboxed in an opaque origin, both inside the viewer and whe
   needing a same-origin context. Accessing `localStorage` throws — wrap it in `try` or use
   `window.vitrine.storage`.
 - Your page can never call the vitrine API with the viewer's credentials.
+- Your page **does** learn who is looking: inside the viewer, `window.vitrine.viewer.id` is the
+  viewer's identity (token principal, Tailscale login or Access email; `null` when anonymous), and the
+  viewer says so under the frame ("this artifact can see your identity: …"). Anything the page does
+  with it (send it to storage, show it) is up to the page; treat it as personal data.
 
 ## Concurrency
 
@@ -238,6 +244,6 @@ origins (`APP_ORIGIN`, `CONTENT_ORIGIN`), which may differ from the address you 
 ## Errors
 
 Errors are JSON `{"error": code, "message": …}` with stable codes: `invalid_request`, `missing_index`,
-`base_version_required`, `unauthorized` (401), `forbidden` (403), `read_only` (403, anonymous storage
+`base_version_required`, `invalid_content_type`, `unauthorized` (401), `forbidden` (403), `read_only` (403, anonymous storage
 write), `not_found` (404; also for private artifacts you cannot see), `conflict` (409), `not_a_number`
 (409, storage `incr`), `edit_failed` (422), `payload_too_large` (413), `unknown_topic`, `internal` (500).

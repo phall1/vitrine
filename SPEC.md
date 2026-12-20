@@ -41,8 +41,19 @@ evals/            eval harness: agents build artifacts via vitrine only; Playwri
 - Agents: `Authorization: Bearer vt_<secret>`. Tokens created with `vitrine token create` (admin) or the
   bootstrap token printed on first start / set as a secret by Alchemy.
 - Tailnet humans: on the `local` target, `tailscale serve` adds `Tailscale-User-Login`; trust it **only**
-  when the server is bound to loopback (config flag `TRUST_TAILSCALE_HEADERS=1`). That login is the principal.
-- Cloudflare humans: Cloudflare Access JWT header if configured, else token.
+  when the server is bound to loopback (config flag `TRUST_TAILSCALE_HEADERS=1`) and only on requests whose
+  `Host` is `APP_ORIGIN`'s host (the name `tailscale serve` forwards, port included). That login is the principal.
+- Cloudflare humans: Cloudflare Access JWT header if configured (`aud`, `iss`, `exp` required, `nbf`), else token.
+- Proxy identities (Tailscale, Access) must be `user@domain`; `admin` and every principal without `@` are
+  reserved for tokens, so no proxy identity can become the bootstrap admin or a token-only principal.
+- Host allowlist: with `APP_ORIGIN` set or Tailscale trust on, any other `Host` than `APP_ORIGIN`'s or
+  `CONTENT_ORIGIN`'s is `421` (DNS rebinding); loopback names are also served but token-only.
+- Local trust boundary: anything that can open a TCP connection to the loopback port can forge `Host` and
+  `Tailscale-User-Login` — that is, other processes and other users on the Mac. Browsers cannot (rebinding
+  sends the attacker's `Host`; custom headers need CORS). The fix, `tailscale serve unix:<0700 socket>`
+  with the TCP port token-only, needs root/operator-with-sudo for `tailscale serve` of a socket
+  (`tailscale` 1.104: "must be root, or be an operator and able to run 'sudo tailscale'"), so the
+  unattended deploy does not use it. Keep the local target on single-user Macs.
 - Viewing: `private` → owner only; `unlisted` → anyone with link; `public` → anyone, listed in /explore.
 - Writes always need auth. No anonymous upload, ever.
 
@@ -62,9 +73,15 @@ evals/            eval harness: agents build artifacts via vitrine only; Playwri
   `shared` (default; one namespace per artifact; everyone who can view reads, owner and any identified
   viewer write; anonymous read-only) and `user` (one namespace per identified viewer). Errors carry a
   `code` (`read_only`, `unauthorized`, `too_large`, `not_a_number`, `invalid`, `not_found`, `unavailable`,
-  `forbidden`, `timeout`). The viewer answers only messages carrying its current per-load nonce (passed in
-  the frame URL as `?vn=`, injected into the shim by the content server, rotated when the frame navigates),
-  so a page reached by in-frame navigation never gets the first artifact's storage.
+  `forbidden`, `timeout`). The viewer answers only messages carrying its current per-load nonce: minted by
+  the server per viewer load as `<random>.<exp>.<hmac(artifact, version, random, exp)>` (10 minutes),
+  passed in the frame URL as `?vn=`, injected into the shim by the content server only when it verifies for
+  that artifact and version, and rotated when the frame navigates. So a page reached by in-frame navigation,
+  or handed another artifact's nonce, never gets the first artifact's storage. Replies use targetOrigin
+  `'*'`: the frame is sandboxed into an opaque origin on both targets, so no origin would match; the reply
+  goes to `e.source` only while the nonce is still current.
+- Privacy: inside the viewer the artifact learns the viewer's identity (`window.vitrine.viewer.id`); the
+  viewer states this under the frame.
 
 ## HTTP API (JSON, all under /api/v1)
 - `GET  /artifacts?query=&cursor=&limit=` — list mine (+ public with `?scope=public`)
@@ -141,8 +158,13 @@ Recorded by the server implementation; docs/API.md is the detailed reference.
 - **PATCH and rollback `base_version`** are optional (checked when present) so visibility/title changes and
   rollbacks need no re-read; the CLI fetches the live version when `--base` is omitted and says so.
 - **Ambient credentials** (session cookie, Tailscale header, Access JWT) are accepted for non-GET API calls only
-  from the app origin (Origin / Sec-Fetch-Site check). `/mcp` accepts bearer tokens only.
-- **Viewer login:** `/login` accepts a token and stores it in an HttpOnly SameSite=Strict cookie on the app origin.
+  from the app origin (`Origin` = `APP_ORIGIN`, never the request URL; `Sec-Fetch-Site: same-origin` when no
+  Origin). Without `APP_ORIGIN` the request origin is the reference. `/mcp` accepts bearer tokens only.
+- **Viewer login:** `/login` (same-origin only) accepts a token and mints a login session (`ses_…` token,
+  30 days, table `token_sessions` records its parent) stored in an HttpOnly SameSite=Strict cookie on the
+  app origin. `/logout` (same-origin only) revokes it; revoking the parent token kills its sessions.
+- **content_type** on JSON file uploads must be a media type (`type/subtype` + params, no CR/LF), else
+  `400 invalid_content_type`.
 - **Migrations:** `packages/server/migrations/*.sql`, idempotent; the worker self-applies missing ones on first
   request, recording them in wrangler's `d1_migrations` table so alchemy/wrangler-applied runs agree.
 - **Bundled text:** `docs/GUIDE.md` and migrations are compiled into `src/generated/assets.ts` by

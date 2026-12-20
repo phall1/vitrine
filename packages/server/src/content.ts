@@ -64,16 +64,29 @@ export async function artifactUrls(c: Context<AppEnv>, a: ArtifactRow, opts: { s
 }
 
 // ---- storage bridge shim, injected into served HTML documents ----
-// The viewer loads the frame with ?vn=<nonce> (fresh per load); the shim echoes that nonce on every
-// message and the viewer answers only the current one. A page reached by navigating inside the frame
-// has no nonce, so it never gets the previous artifact's storage.
+// The viewer loads the frame with ?vn=<nonce>, a value it minted for exactly that artifact and version:
+// `<random>.<exp>.<hmac(vn/id/version/random/exp)>`, valid for a few minutes. The content server injects
+// it only into a page of that artifact/version; the shim echoes it on every message and the viewer
+// answers only the current one, rotating it when the frame navigates. A page reached by navigating
+// inside the frame (or handed a nonce minted for another artifact) has none, so it never gets storage.
 
-const NONCE_RE = /^[A-Za-z0-9_-]{16,128}$/;
+const NONCE_RE = /^([A-Za-z0-9_-]{16,64})\.(\d{1,12})\.([A-Za-z0-9_-]{32})$/;
+export const BRIDGE_NONCE_TTL_SECONDS = 10 * 60;
 
-/** The bridge nonce from a content URL's `vn` query parameter, if well-formed. */
-export function bridgeNonce(url: URL): string | null {
-  const vn = url.searchParams.get("vn");
-  return vn && NONCE_RE.test(vn) ? vn : null;
+/** A bridge nonce for one viewer load of `id`/`version`. */
+export async function mintBridgeNonce(env: Env, id: string, version: string, ttlSeconds = BRIDGE_NONCE_TTL_SECONDS): Promise<string> {
+  const rand = b64urlEncode(crypto.getRandomValues(new Uint8Array(16)));
+  const exp = Math.floor(Date.now() / 1000) + ttlSeconds;
+  return `${rand}.${exp}.${await mac(env, `vn/${id}/${version}/${rand}/${exp}`)}`;
+}
+
+/** The `vn` query parameter, only if it is an unexpired nonce minted for this artifact and version. */
+export async function bridgeNonce(env: Env, url: URL, id: string, version: string): Promise<string | null> {
+  const m = NONCE_RE.exec(url.searchParams.get("vn") ?? "");
+  if (!m) return null;
+  const [vn, rand, expStr, sig] = m;
+  if (Number(expStr) * 1000 < Date.now()) return null;
+  return safeEqual(sig, await mac(env, `vn/${id}/${version}/${rand}/${expStr}`)) ? vn : null;
 }
 
 const SHIM_JS = `(()=>{if(window.vitrine)return;const N=__NONCE__,P=new Map,R=Math.random().toString(36).slice(2);let n=0;
@@ -154,7 +167,7 @@ export async function serveContent(c: Context<AppEnv>): Promise<Response> {
   const headers = new Headers({ "Content-Type": file.content_type });
   contentHeaders(headers);
   const isHtml = file.content_type.startsWith("text/html");
-  const nonce = isHtml ? bridgeNonce(url) : null;
+  const nonce = isHtml ? await bridgeNonce(c.env, url, a.id, v.id) : null;
   const cacheable = ref.version !== "live";
   if (nonce) {
     // Carries a per-load bridge nonce: never cache or revalidate this body.

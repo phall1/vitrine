@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { bridgeNonce, bridgeShim, injectBridge } from "../src/content";
-import { applyEdits, validatePath } from "../src/util";
+import { parseContentType } from "../src/api";
+import { type Jwk, hostAllowed, isProxyIdentity, verifyAccessJwt } from "../src/auth";
+import { bridgeNonce, bridgeShim, injectBridge, mintBridgeNonce } from "../src/content";
+import type { Env } from "../src/env";
+import { applyEdits, b64urlEncode, validatePath } from "../src/util";
 
 describe("applyEdits", () => {
   test("applies in order against the evolving text", () => {
@@ -36,10 +39,91 @@ describe("injectBridge", () => {
   });
 });
 
-describe("bridgeNonce", () => {
-  const u = (q: string) => new URL(`https://c.example/a/x/live/${q}`);
-  test("accepts url-safe 16..128 chars", () => expect(bridgeNonce(u("?vn=" + "a".repeat(32)))).toBe("a".repeat(32)));
-  for (const bad of ["", "?vn=short", "?vn=" + "a".repeat(129), "?vn=" + encodeURIComponent('"aaaaaaaaaaaaaaaaaa')]) {
-    test(`rejects ${JSON.stringify(bad.slice(0, 20))}`, () => expect(bridgeNonce(u(bad))).toBeNull());
+describe("bridgeNonce (HMAC-bound to artifact + version, short expiry)", () => {
+  const env = { SIGNING_KEY: "unit-test-signing-key" } as unknown as Env;
+  const u = (vn: string) => new URL(`https://c.example/a/x/live/?vn=${encodeURIComponent(vn)}`);
+  test("a minted nonce verifies for its artifact and version", async () => {
+    const vn = await mintBridgeNonce(env, "art-a", "v_1");
+    expect(await bridgeNonce(env, u(vn), "art-a", "v_1")).toBe(vn);
+  });
+  test("refused for another artifact or version", async () => {
+    const vn = await mintBridgeNonce(env, "art-a", "v_1");
+    expect(await bridgeNonce(env, u(vn), "art-b", "v_1")).toBeNull();
+    expect(await bridgeNonce(env, u(vn), "art-a", "v_2")).toBeNull();
+  });
+  test("refused when expired or tampered", async () => {
+    expect(await bridgeNonce(env, u(await mintBridgeNonce(env, "art-a", "v_1", -1)), "art-a", "v_1")).toBeNull();
+    const [rand, exp, sig] = (await mintBridgeNonce(env, "art-a", "v_1")).split(".");
+    expect(await bridgeNonce(env, u(`${rand}.${Number(exp) + 60}.${sig}`), "art-a", "v_1")).toBeNull();
+  });
+  for (const bad of ["", "a".repeat(32), "n0nce_" + "a".repeat(20), '"aaaaaaaaaaaaaaaaaa']) {
+    test(`unsigned ${JSON.stringify(bad.slice(0, 20))} is refused`, async () => expect(await bridgeNonce(env, u(bad), "art-a", "v_1")).toBeNull());
   }
+});
+
+describe("isProxyIdentity (proxy identities can never be token-only principals)", () => {
+  for (const ok of ["phalldev@gmail.com", "alice@github"]) test(`accepts ${ok}`, () => expect(isProxyIdentity(ok)).toBe(true));
+  for (const no of ["admin", "alice", "", "a@b@c", "a b@c", "a@b\n"]) test(`rejects ${JSON.stringify(no)}`, () => expect(isProxyIdentity(no)).toBe(false));
+});
+
+describe("hostAllowed", () => {
+  const url = (h: string) => new URL(`http://${h}/`);
+  const tailnet = { APP_ORIGIN: "https://mac.tail.ts.net:8446", TRUST_TAILSCALE_HEADERS: "1" } as unknown as Env;
+  test("tailnet: app host and loopback (token-only) pass, anything else is rejected", () => {
+    expect(hostAllowed(tailnet, url("mac.tail.ts.net:8446"))).toBe(true);
+    expect(hostAllowed(tailnet, url("127.0.0.1:8790"))).toBe(true);
+    expect(hostAllowed(tailnet, url("evil.example"))).toBe(false);
+    expect(hostAllowed(tailnet, url("mac.tail.ts.net"))).toBe(false);
+  });
+  test("APP_ORIGIN set (no Tailscale): only app/content hosts; loopback only for a loopback app origin", () => {
+    const cf = { APP_ORIGIN: "https://v.example", CONTENT_ORIGIN: "https://c.example" } as unknown as Env;
+    expect(hostAllowed(cf, url("v.example"))).toBe(true);
+    expect(hostAllowed(cf, url("c.example"))).toBe(true);
+    expect(hostAllowed(cf, url("evil.example"))).toBe(false);
+    expect(hostAllowed(cf, url("localhost:8787"))).toBe(false);
+    const dev = { APP_ORIGIN: "http://localhost:8787" } as unknown as Env;
+    expect(hostAllowed(dev, url("127.0.0.1:9999"))).toBe(true);
+    expect(hostAllowed(dev, url("evil.example"))).toBe(false);
+  });
+  test("no APP_ORIGIN and no Tailscale trust: unrestricted", () => expect(hostAllowed({} as Env, url("anything.example"))).toBe(true));
+});
+
+describe("parseContentType", () => {
+  for (const ok of ["text/html", "text/html; charset=utf-8", "application/vnd.api+json", 'text/plain;charset="a b"']) {
+    test(`accepts ${JSON.stringify(ok)}`, () => expect(parseContentType(ok, 0)).toBe(ok));
+  }
+  for (const no of ["text/html\r\nSet-Cookie: x=1", "text/html\nx", "text", "text/", "/x", "text/html; x", "a/b c", 5]) {
+    test(`rejects ${JSON.stringify(no)}`, () => expect(() => parseContentType(no, 0)).toThrow(expect.objectContaining({ code: "invalid_content_type" })));
+  }
+});
+
+describe("verifyAccessJwt claims", () => {
+  const env = { ACCESS_TEAM_DOMAIN: "team.cloudflareaccess.com", ACCESS_AUD: "aud-1" } as unknown as Env;
+  const enc = (o: unknown) => b64urlEncode(new TextEncoder().encode(JSON.stringify(o)));
+  let keys: Jwk[] = [];
+  let priv: CryptoKey;
+  const sign = async (claims: Record<string, unknown>) => {
+    const head = enc({ alg: "RS256", kid: "k1" });
+    const body = enc(claims);
+    const sig = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", priv, new TextEncoder().encode(`${head}.${body}`));
+    return `${head}.${body}.${b64urlEncode(new Uint8Array(sig))}`;
+  };
+  const now = () => Math.floor(Date.now() / 1000);
+  const good = () => ({ aud: ["aud-1"], iss: "https://team.cloudflareaccess.com", exp: now() + 300, nbf: now() - 5, email: "a@b.c" });
+  test("valid token → email; missing exp, future nbf, wrong iss or aud → null", async () => {
+    const pair = (await crypto.subtle.generateKey(
+      { name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" },
+      true,
+      ["sign", "verify"],
+    )) as CryptoKeyPair;
+    priv = pair.privateKey;
+    keys = [{ ...((await crypto.subtle.exportKey("jwk", pair.publicKey)) as Jwk), kid: "k1" }];
+    expect(await verifyAccessJwt(env, await sign(good()), keys)).toBe("a@b.c");
+    const { exp: _exp, ...noExp } = good();
+    expect(await verifyAccessJwt(env, await sign(noExp), keys)).toBeNull();
+    expect(await verifyAccessJwt(env, await sign({ ...good(), exp: now() - 1 }), keys)).toBeNull();
+    expect(await verifyAccessJwt(env, await sign({ ...good(), nbf: now() + 300 }), keys)).toBeNull();
+    expect(await verifyAccessJwt(env, await sign({ ...good(), iss: "https://evil.cloudflareaccess.com" }), keys)).toBeNull();
+    expect(await verifyAccessJwt(env, await sign({ ...good(), aud: "other" }), keys)).toBeNull();
+  });
 });

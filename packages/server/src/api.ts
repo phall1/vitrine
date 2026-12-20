@@ -66,8 +66,23 @@ function parseJsonFiles(files: unknown, required: boolean): InputFile[] {
     } catch {
       throw bad(`files[${i}].content is not valid base64`, { index: i });
     }
-    return { path: String(path), bytes, content_type: typeof content_type === "string" ? content_type : undefined };
+    return { path: String(path), bytes, content_type: parseContentType(content_type, i) };
   });
+}
+
+// RFC 9110 media type: token "/" token *( OWS ";" OWS token "=" ( token / quoted-string ) ). No CR/LF.
+const TOKEN = "[!#$%&'*+.^_`|~0-9A-Za-z-]+";
+const MEDIA_TYPE_RE = new RegExp(String.raw`^${TOKEN}/${TOKEN}(?:[ \t]*;[ \t]*${TOKEN}=(?:${TOKEN}|"(?:[\t !#-\[\]-~]|\\[\t !-~])*"))*$`);
+
+/** Optional per-file content type: a strict media type or 400 invalid_content_type. */
+export function parseContentType(v: unknown, index: number): string | undefined {
+  if (v === undefined || v === null) return undefined;
+  if (typeof v !== "string" || v.length > 255 || !MEDIA_TYPE_RE.test(v)) {
+    throw new ApiError(400, "invalid_content_type", `files[${index}].content_type must be a media type like "text/plain; charset=utf-8"`, {
+      index,
+    });
+  }
+  return v;
 }
 
 const META_FIELDS = new Set(["title", "icon", "label", "visibility", "base_version", "mode", "remove", "files", "file"]);
@@ -240,12 +255,13 @@ api.get("/artifacts", async (c) => {
   }
   const cursor = c.req.query("cursor");
   if (cursor) {
-    let cur: [string, string];
+    let cur: unknown;
     try {
       cur = JSON.parse(new TextDecoder().decode(b64urlDecode(cursor)));
     } catch {
       throw bad("invalid cursor");
     }
+    if (!Array.isArray(cur) || cur.length !== 2 || cur.some((x) => typeof x !== "string")) throw bad("invalid cursor");
     where.push("(updated_at < ? OR (updated_at = ? AND id < ?))");
     binds.push(cur[0], cur[0], cur[1]);
   }

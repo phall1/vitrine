@@ -1,7 +1,7 @@
 // vitrine server: API (/api/v1), content (/a/...), viewer UI, remote MCP (/mcp).
 import { Hono } from "hono";
 import { api } from "./api";
-import { authMiddleware, resolvePrincipal } from "./auth";
+import { authMiddleware, hostAllowed, resolvePrincipal } from "./auth";
 import { isContentHost, serveContent } from "./content";
 import { ensureMigrated } from "./db";
 import { serveFavicon } from "./favicon";
@@ -26,6 +26,10 @@ app.onError((err, c) => {
 app.notFound((c) => c.json({ error: "not_found", message: "not found" }, 404));
 
 app.use("*", async (c, next) => {
+  // Host allowlist first: a rebound DNS name or a spoofed Host never reaches auth or content.
+  if (!hostAllowed(c.env, new URL(c.req.url))) {
+    return c.json({ error: "misdirected", message: "this server does not serve that host" }, 421);
+  }
   await ensureMigrated(c.env.DB);
   // The content origin serves artifact files and nothing else: no API, no UI, no auth.
   if (isContentHost(c) && !c.req.path.startsWith("/a/") && !FAVICON_PATHS.includes(c.req.path)) {

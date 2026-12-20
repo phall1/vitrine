@@ -69,7 +69,7 @@ const inFrame = (frame: Frame, js: string) =>
 describe("storage bridge in the viewer", () => {
   test("identified viewer: viewer info, shared + user scopes, incr", async () => {
     const ctx = await browser.newContext();
-    await ctx.request.post(`${srv.url}/login`, { form: { token: bob } });
+    await ctx.request.post(`${srv.url}/login`, { form: { token: bob }, headers: { origin: srv.url } });
     const { frame } = await openViewer(ctx, artA);
     expect((await inFrame(frame, "await vitrine.ready; return vitrine.viewer")).value).toEqual({
       id: "bob",
@@ -105,10 +105,10 @@ describe("storage bridge in the viewer", () => {
 
   test("a page reached by navigating inside the frame cannot use the first artifact's storage", async () => {
     const ctx = await browser.newContext();
-    await ctx.request.post(`${srv.url}/login`, { form: { token: BOOT } }); // owner (admin) of A
+    await ctx.request.post(`${srv.url}/login`, { form: { token: BOOT }, headers: { origin: srv.url } }); // owner (admin) of A
     const { page, frame } = await openViewer(ctx, artA);
     const leaked = new URL(frame.url()).searchParams.get("vn")!;
-    expect(leaked).toMatch(/^[0-9a-f]{32}$/);
+    expect(leaked).toMatch(/^[\w-]{22}\.\d+\.[\w-]{32}$/); // viewer-minted, HMAC-bound to A's version
     expect((await inFrame(frame, 'return vitrine.storage.get("secret")')).value).toBe("A-only");
 
     await frame.click("#go");

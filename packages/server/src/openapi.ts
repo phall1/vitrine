@@ -19,7 +19,7 @@ const nullableStr = { type: ["string", "null"] };
 const body = (schema: unknown) => ({ required: true, content: json(schema) });
 
 const common = {
-  "400": err("invalid_request | missing_index | base_version_required"),
+  "400": err("invalid_request | invalid_content_type | missing_index | base_version_required"),
   "401": err("unauthorized"),
   "403": err("forbidden"),
   "404": err("not_found"),
@@ -48,6 +48,7 @@ export function openapi(server: string) {
               type: "string",
               enum: [
                 "invalid_request",
+                "invalid_content_type",
                 "missing_index",
                 "base_version_required",
                 "unauthorized",
@@ -59,6 +60,7 @@ export function openapi(server: string) {
                 "read_only",
                 "not_a_number",
                 "unknown_topic",
+                "misdirected",
                 "internal",
               ],
             },
@@ -74,6 +76,10 @@ export function openapi(server: string) {
             path: { type: "string" },
             content: { type: "string" },
             encoding: { type: "string", enum: ["utf8", "base64"], default: "utf8" },
+            content_type: {
+              type: "string",
+              description: "Optional media type override (type/subtype; params); default from the extension. Invalid → 400 invalid_content_type",
+            },
           },
         },
         FileEntry: {
