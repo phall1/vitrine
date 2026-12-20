@@ -1,0 +1,28 @@
+{
+  "name": "@vitrine/infra",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "deploy:local": "alchemy deploy --stage local --yes",
+    "destroy:local": "alchemy destroy --stage local --yes",
+    "plan:local": "alchemy plan --stage local",
+    "plan:cloudflare": "alchemy plan --stage cloudflare",
+    "deploy:cloudflare": "test -n \"$VITRINE_DOMAIN\" || { echo \"set VITRINE_DOMAIN (and optionally VITRINE_CONTENT_DOMAIN) first\" >&2; exit 2; }; alchemy deploy --stage cloudflare",
+    "token:local": "plutil -extract EnvironmentVariables.WORKER_VAR_BOOTSTRAP_TOKEN raw \"$HOME/Library/LaunchAgents/dev.vitrine.server.plist\"",
+    "status:local": "launchctl print gui/$(id -u)/dev.vitrine.server | grep -E \"state|pid|runs|last exit\"; tailscale serve status",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@alchemy.run/cloudflare": "2.0.0-beta.88",
+    "@effect/platform-bun": "~4.2.0",
+    "@effect/platform-node": "~4.2.0",
+    "alchemy": "2.0.0-beta.88",
+    "effect": "~4.2.0",
+    "miniflare": "^5.20261216.0",
+    "rolldown": "1.2.16"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "typescript": "^5.9.3"
+  }
+}
