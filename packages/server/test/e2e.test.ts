@@ -107,10 +107,15 @@ describe("artifact lifecycle", () => {
     v1 = live = r.json.artifact.live_version;
     expect(v1).toMatch(/^v_[0-9A-Z]{26}$/);
     expect(r.json.artifact).toMatchObject({ title: "Lifecycle", icon: "chart", owner: "alice", visibility: "private" });
-    expect(Object.keys(r.json.version.files).sort()).toEqual(["img/dot.png", "index.html", "style.css"]);
-    expect(r.json.version.files["img/dot.png"]).toMatchObject({ size: 8, content_type: "image/png" });
+    // compact by default: no manifest, urls once at the top level
+    expect(r.json.version).toMatchObject({ id: v1, label: "first", file_count: 3, parent_version: null });
+    expect(r.json.version.files).toBeUndefined();
+    expect(r.json.artifact.urls).toBeUndefined();
     expect(r.json.urls.viewer).toBe(`${main.url}/v/${id}`);
     expect(r.json.urls.preview).toContain(`/a/${id}/${v1}~`);
+    const full = await call("GET", `/api/v1/artifacts/${id}/versions/${v1}`, { token: alice });
+    expect(Object.keys(full.json.files).sort()).toEqual(["img/dot.png", "index.html", "style.css"]);
+    expect(full.json.files["img/dot.png"]).toMatchObject({ size: 8, content_type: "image/png" });
   });
 
   test("read: metadata, file list, raw file", async () => {
@@ -124,7 +129,7 @@ describe("artifact lifecycle", () => {
   });
 
   test("publish patch; conflict on stale base; base_version required", async () => {
-    const r = await call("POST", `/api/v1/artifacts/${id}/versions`, {
+    const r = await call("POST", `/api/v1/artifacts/${id}/versions?verbose=1`, {
       token: alice,
       body: { base_version: live, files: [{ path: "extra.txt", content: "hello" }], label: "second" },
     });
@@ -148,12 +153,13 @@ describe("artifact lifecycle", () => {
   });
 
   test("replace mode and remove", async () => {
-    const r = await call("POST", `/api/v1/artifacts/${id}/versions`, {
+    const r = await call("POST", `/api/v1/artifacts/${id}/versions?verbose=1`, {
       token: alice,
       body: { base_version: live, remove: ["extra.txt"] },
     });
     expect(r.status).toBe(201);
     expect(Object.keys(r.json.version.files)).not.toContain("extra.txt");
+    expect(r.json.version.files["index.html"].sha256).toMatch(/^[0-9a-f]{64}$/);
     live = r.json.artifact.live_version;
   });
 
@@ -225,6 +231,11 @@ describe("artifact lifecycle", () => {
     expect(html.text).toContain("<h1>One</h1>");
     const old = await call("GET", `/api/v1/artifacts/${id}/files/index.html?version=${v1}`, { token: alice });
     expect(old.text).toBe(html.text);
+    // base_version is advisory on rollback: omitted → the current live version is the base
+    const noBase = await call("POST", `/api/v1/artifacts/${id}/rollback`, { token: alice, body: { version: v1 } });
+    expect(noBase.status).toBe(201);
+    expect(noBase.json.version.parent_version).toBe(live);
+    live = noBase.json.artifact.live_version;
   });
 
   test("visibility: private → unlisted → public", async () => {
@@ -256,21 +267,57 @@ describe("artifact lifecycle", () => {
     expect((await call("GET", "/api/v1/artifacts", { token: bob })).json.artifacts).toHaveLength(0);
   });
 
-  test("KV: owner writes, viewers read, limits", async () => {
-    const put = await call("PUT", `/api/v1/artifacts/${id}/kv/score`, { token: alice, body: { value: { n: 1, tags: ["a"] } } });
-    expect(put.status).toBe(200);
-    await call("PUT", `/api/v1/artifacts/${id}/kv/scores%2Fbob`, { token: alice, body: { value: 7 } });
-    expect((await call("GET", `/api/v1/artifacts/${id}/kv/score`)).json.value).toEqual({ n: 1, tags: ["a"] });
-    expect((await call("GET", `/api/v1/artifacts/${id}/kv/scores%2Fbob`)).json.value).toBe(7);
-    const list = await call("GET", `/api/v1/artifacts/${id}/kv?prefix=scores`);
-    expect(list.json.keys.map((k: Json) => k.key)).toEqual(["scores/bob"]);
-    expect((await call("PUT", `/api/v1/artifacts/${id}/kv/score`, { body: { value: 2 } })).status).toBe(401);
-    expect((await call("PUT", `/api/v1/artifacts/${id}/kv/score`, { token: bob, body: { value: 2 } })).status).toBe(403);
-    const big = await call("PUT", `/api/v1/artifacts/${id}/kv/big`, { token: alice, body: { value: "x".repeat(70_000) } });
+  test("storage: shared + user scopes, identified viewers write, anonymous read-only, incr", async () => {
+    // artifact is public here: alice owns it, bob is an identified non-owner, anonymous can view.
+    const kv = (key = "") => `/api/v1/artifacts/${id}/kv${key ? `/${key}` : ""}`;
+    const put = await call("PUT", kv("score"), { token: alice, body: { value: { n: 1, tags: ["a"] } } });
+    expect(put.json).toMatchObject({ key: "score", scope: "shared" });
+    // any identified viewer may write the shared scope (multi-visitor apps)
+    expect((await call("PUT", kv("scores%2Fbob"), { token: bob, body: { value: 7 } })).status).toBe(200);
+    expect((await call("GET", kv("score"))).json.value).toEqual({ n: 1, tags: ["a"] });
+    expect((await call("GET", kv("scores%2Fbob"))).json.value).toBe(7);
+    expect((await call("GET", `${kv()}?prefix=scores`)).json.keys.map((k: Json) => k.key)).toEqual(["scores/bob"]);
+    // anonymous: read-only on shared, no user scope
+    const anon = await call("PUT", kv("score"), { body: { value: 2 } });
+    expect(anon.status).toBe(403);
+    expect(anon.json.error).toBe("read_only");
+    expect((await call("POST", kv("votes"), { body: { op: "incr" } })).json.error).toBe("read_only");
+    expect((await call("GET", `${kv("x")}?scope=user`)).status).toBe(401);
+    expect((await call("GET", `${kv()}?scope=bogus`)).json.error).toBe("invalid_request");
+
+    // user scope: one namespace per principal, invisible to others and to the shared scope
+    await call("PUT", `${kv("pick")}?scope=user`, { token: alice, body: { value: "alice-pick" } });
+    await call("PUT", `${kv("pick")}?scope=user`, { token: bob, body: { value: "bob-pick" } });
+    expect((await call("GET", `${kv("pick")}?scope=user`, { token: alice })).json.value).toBe("alice-pick");
+    expect((await call("GET", `${kv("pick")}?scope=user`, { token: bob })).json).toMatchObject({ value: "bob-pick", scope: "user" });
+    expect((await call("GET", kv("pick"))).status).toBe(404);
+    expect((await call("GET", `${kv()}?scope=user`, { token: bob })).json.keys.map((k: Json) => k.key)).toEqual(["pick"]);
+    expect((await call("DELETE", `${kv("pick")}?scope=user`, { token: bob })).json).toMatchObject({ deleted: true, scope: "user" });
+    expect((await call("GET", `${kv("pick")}?scope=user`, { token: alice })).json.value).toBe("alice-pick");
+
+    // incr: atomic, starts at 0, concurrent callers never lose updates
+    expect((await call("POST", kv("votes%2Fa"), { token: bob, body: { op: "incr" } })).json).toMatchObject({ value: 1, scope: "shared" });
+    const many = await Promise.all(
+      Array.from({ length: 10 }, (_, i) => call("POST", kv("votes%2Fa"), { token: i % 2 ? alice : bob, body: { op: "incr", delta: 2 } })),
+    );
+    expect(many.every((r) => r.status === 200)).toBe(true);
+    expect((await call("GET", kv("votes%2Fa"))).json.value).toBe(21);
+    expect((await call("POST", kv("votes%2Fa"), { token: alice, body: { op: "incr", delta: -1.5 } })).json.value).toBe(19.5);
+    const nan = await call("POST", kv("score"), { token: alice, body: { op: "incr" } });
+    expect(nan.status).toBe(409);
+    expect(nan.json.error).toBe("not_a_number");
+    expect((await call("POST", kv("score"), { token: alice, body: { op: "nope" } })).status).toBe(400);
+    expect((await call("POST", kv("x"), { token: alice, body: { op: "incr", delta: "2" } })).status).toBe(400);
+    expect((await call("POST", `${kv("mine")}?scope=user`, { token: bob, body: { op: "incr", delta: 5 } })).json.value).toBe(5);
+
+    const big = await call("PUT", kv("big"), { token: alice, body: { value: "x".repeat(70_000) } });
     expect(big.status).toBe(413);
-    expect((await call("DELETE", `/api/v1/artifacts/${id}/kv/score`, { token: alice })).json.deleted).toBe(true);
-    expect((await call("GET", `/api/v1/artifacts/${id}/kv/score`)).status).toBe(404);
-    expect((await call("GET", `/api/v1/artifacts/${id}/kv/score?optional=1`)).json).toMatchObject({ value: null, found: false });
+    expect((await call("DELETE", kv("score"), { token: bob })).json.deleted).toBe(true);
+    expect((await call("GET", kv("score"))).status).toBe(404);
+    expect((await call("GET", `${kv("score")}?optional=1`)).json).toMatchObject({ value: null, found: false });
+    // private artifacts: non-owners cannot see storage at all
+    const priv = await call("POST", "/api/v1/artifacts", { token: alice, body: { files: [{ path: "index.html", content: "p" }] } });
+    expect((await call("PUT", `/api/v1/artifacts/${priv.json.artifact.id}/kv/k`, { token: bob, body: { value: 1 } })).status).toBe(404);
   });
 
   test("isolation headers on content", async () => {
@@ -284,6 +331,18 @@ describe("artifact lifecycle", () => {
     // bridge shim injected after <head>, doctype stays first
     expect(r.text.startsWith("<!doctype html>")).toBe(true);
     expect(r.text).toContain("<head><script data-vitrine-bridge>");
+    expect(r.text).toContain("const N=null,");
+    // bridge nonce from ?vn= is injected and the body is never cached; malformed nonces are ignored
+    const vn = "n0nce_" + "a".repeat(20);
+    const withNonce = await call("GET", `/a/${id}/${v1}/?vn=${vn}`);
+    expect(withNonce.text).toContain(`const N="${vn}",`);
+    expect(withNonce.headers.get("cache-control")).toBe("no-store");
+    expect(withNonce.headers.get("etag")).toBeNull();
+    const evil = await call("GET", `/a/${id}/${v1}/?vn=${encodeURIComponent('x"};alert(1)//aaaaaaaaaaaaaaaa')}`);
+    expect(evil.text).toContain("const N=null,");
+    expect(evil.text).not.toContain("alert(1)");
+    // non-HTML files never carry a nonce or lose caching
+    expect((await call("GET", `/a/${id}/${v1}/style.css?vn=${vn}`)).headers.get("cache-control")).toContain("immutable");
     const css = await call("GET", `/a/${id}/${v1}/style.css`);
     expect(css.headers.get("content-type")).toContain("text/css");
     expect(css.headers.get("content-security-policy")).toBe(SANDBOX_CSP);
@@ -297,8 +356,9 @@ describe("artifact lifecycle", () => {
   test("viewer page embeds a sandboxed iframe without allow-same-origin", async () => {
     const r = await call("GET", `/v/${id}`, { headers: { "tailscale-user-login": "alice" } });
     expect(r.status).toBe(200);
-    expect(r.text).toContain(`sandbox="${SANDBOX_CSP.replace("sandbox ", "")}"`);
+    expect(r.text).toContain(`"sandbox":"${SANDBOX_CSP.replace("sandbox ", "")}"`);
     expect(r.text).not.toContain("allow-same-origin");
+    expect(r.text).toContain(`"viewer":{"id":"alice","isOwner":true,"canWrite":true}`);
     expect(r.headers.get("x-frame-options")).toBe("DENY");
     expect(r.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
     expect(r.text).toMatch(new RegExp(`/a/${id}/v_[0-9A-Z]{26}~\\d+~`));
@@ -334,7 +394,9 @@ describe("multipart", () => {
     const res = await fetch(`${main.url}/api/v1/artifacts`, { method: "POST", headers: { authorization: `Bearer ${alice}` }, body: form });
     const j = (await res.json()) as Json;
     expect(res.status).toBe(201);
-    expect(Object.keys(j.version.files).sort()).toEqual(["css/a.css", "index.html"]);
+    expect(j.version.file_count).toBe(2);
+    const files = await call("GET", `/api/v1/artifacts/${j.artifact.id}/files`, { token: alice });
+    expect(Object.keys(files.json.files).sort()).toEqual(["css/a.css", "index.html"]);
   });
 });
 
@@ -350,6 +412,20 @@ describe("docs endpoints", () => {
     const o = await call("GET", "/api/v1/openapi.json");
     expect(o.json.openapi).toBe("3.1.0");
     expect(Object.keys(o.json.paths)).toContain("/artifacts/{id}/edits");
+    expect(o.json.servers[0].url).toBe(`${main.url}/api/v1`);
+    const edits = o.json.paths["/artifacts/{id}/edits"].post.responses;
+    expect(edits["422"].content["application/json"].schema.$ref).toBe("#/components/schemas/EditFailed");
+    // every JSON 200/201 response names a schema (no bare {type: object})
+    for (const [path, item] of Object.entries<Json>(o.json.paths)) {
+      for (const [method, op] of Object.entries<Json>(item)) {
+        if (method === "parameters") continue;
+        for (const code of ["200", "201"]) {
+          const schema = op.responses[code]?.content?.["application/json"]?.schema;
+          if (schema) expect({ path, method, named: Boolean(schema.$ref || schema.properties) }).toEqual({ path, method, named: true });
+        }
+      }
+    }
+    expect(Object.keys(o.json.paths["/artifacts/{id}/kv/{key}"])).toContain("post");
   });
 });
 
@@ -373,8 +449,18 @@ describe("host split (CONTENT_ORIGIN set)", () => {
     expect(content.headers.get("content-security-policy")).toBe(SANDBOX_CSP);
     expect((await call("GET", "/api/v1/health", { base: contentBase })).status).toBe(404);
     expect((await call("GET", "/", { base: contentBase })).status).toBe(404);
+    // favicon on both origins
+    for (const base of [appBase, contentBase]) {
+      const fav = await call("GET", "/favicon.ico", { base });
+      expect(fav.status).toBe(200);
+      expect(fav.headers.get("content-type")).toBe("image/svg+xml");
+      expect(fav.text).toContain("<svg");
+    }
+    expect((await call("GET", "/favicon.svg", { base: contentBase })).headers.get("content-security-policy")).toBe(SANDBOX_CSP);
+    expect(created.json.urls.viewer).toBe(`${appBase}/v/${id}`);
+    expect((await call("GET", `/api/v1/artifacts/${id}`, { base: appBase })).json.urls.live).toBe(`${contentBase}/a/${id}/live/`);
     const viewer = await call("GET", `/v/${id}`, { base: appBase });
-    expect(viewer.text).toContain(`src="${contentBase}/a/${id}/`);
+    expect(viewer.text).toContain(`"src":"${contentBase}/a/${id}/`);
     expect(viewer.headers.get("content-security-policy")).toContain(`frame-src ${contentBase}`);
   });
 });
@@ -398,7 +484,9 @@ describe("MCP (real client over streamable HTTP)", () => {
         "edit",
         "get_artifact",
         "guide",
+        "kv_delete",
         "kv_get",
+        "kv_incr",
         "kv_list",
         "kv_set",
         "list_artifacts",
@@ -415,8 +503,14 @@ describe("MCP (real client over streamable HTTP)", () => {
       arguments: { title: "Via MCP", files: [{ path: "index.html", content: "<h1>mcp</h1>" }] },
     });
     expect(pub.isError).toBeFalsy();
-    const { artifact } = parse(pub);
+    const { artifact, version, urls } = parse(pub);
     expect(artifact.owner).toBe("alice");
+    expect(urls.viewer).toBe(`${main.url}/v/${artifact.id}`);
+    expect(version.files).toBeUndefined();
+    // descriptions stay short; shared rules live in the server instructions
+    for (const t of tools) expect(t.description!.length).toBeLessThan(450);
+    expect(tools.find((t) => t.name === "publish")!.description).toContain("set_visibility");
+    expect(client.getInstructions()).toContain("base_version");
 
     const conflict = await client.callTool({
       name: "edit",
@@ -437,22 +531,26 @@ describe("MCP (real client over streamable HTTP)", () => {
 
     const patch = await client.callTool({
       name: "publish",
-      arguments: { id: artifact.id, base_version: v2, files: [{ path: "app.js", content: "1" }] },
+      arguments: { id: artifact.id, base_version: v2, files: [{ path: "app.js", content: "1" }], verbose: true },
     });
     expect(patch.isError).toBeFalsy();
+    expect(Object.keys(parse(patch).version.files).sort()).toEqual(["app.js", "index.html"]);
 
     await client.callTool({ name: "kv_set", arguments: { id: artifact.id, key: "k", value: [1, 2] } });
     expect(parse(await client.callTool({ name: "kv_get", arguments: { id: artifact.id, key: "k" } })).value).toEqual([1, 2]);
     expect(parse(await client.callTool({ name: "kv_list", arguments: { id: artifact.id } })).keys).toHaveLength(1);
+    expect(parse(await client.callTool({ name: "kv_incr", arguments: { id: artifact.id, key: "n", delta: 3 } })).value).toBe(3);
+    expect(parse(await client.callTool({ name: "kv_incr", arguments: { id: artifact.id, key: "n" } })).value).toBe(4);
+    await client.callTool({ name: "kv_set", arguments: { id: artifact.id, key: "k", value: "mine", scope: "user" } });
+    expect(parse(await client.callTool({ name: "kv_get", arguments: { id: artifact.id, key: "k", scope: "user" } })).value).toBe("mine");
+    expect(parse(await client.callTool({ name: "kv_get", arguments: { id: artifact.id, key: "k" } })).value).toEqual([1, 2]);
+    expect(parse(await client.callTool({ name: "kv_delete", arguments: { id: artifact.id, key: "k", scope: "user" } })).deleted).toBe(true);
 
     const versions = parse(await client.callTool({ name: "list_versions", arguments: { id: artifact.id } }));
     expect(versions.versions).toHaveLength(3);
     const vis = parse(await client.callTool({ name: "set_visibility", arguments: { id: artifact.id, visibility: "unlisted" } }));
     expect(vis.visibility).toBe("unlisted");
-    const rb = await client.callTool({
-      name: "rollback",
-      arguments: { id: artifact.id, version: artifact.live_version, base_version: versions.live_version },
-    });
+    const rb = await client.callTool({ name: "rollback", arguments: { id: artifact.id, version: artifact.live_version } });
     expect(rb.isError).toBeFalsy();
     const guide = await client.callTool({ name: "guide", arguments: {} });
     expect((guide.content as any)[0].text).toContain("base_version");

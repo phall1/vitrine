@@ -4,6 +4,7 @@ import { api } from "./api";
 import { authMiddleware, resolvePrincipal } from "./auth";
 import { isContentHost, serveContent } from "./content";
 import { ensureMigrated } from "./db";
+import { serveFavicon } from "./favicon";
 import type { AppEnv, Env } from "./env";
 import { handleMcp } from "./mcp";
 import { ui } from "./ui";
@@ -12,6 +13,7 @@ import { ApiError } from "./util";
 export type { Env } from "./env";
 
 const app = new Hono<AppEnv>();
+const FAVICON_PATHS = ["/favicon.ico", "/favicon.svg"];
 
 app.onError((err, c) => {
   if (err instanceof ApiError) {
@@ -26,11 +28,14 @@ app.notFound((c) => c.json({ error: "not_found", message: "not found" }, 404));
 app.use("*", async (c, next) => {
   await ensureMigrated(c.env.DB);
   // The content origin serves artifact files and nothing else: no API, no UI, no auth.
-  if (isContentHost(c) && !c.req.path.startsWith("/a/")) {
+  if (isContentHost(c) && !c.req.path.startsWith("/a/") && !FAVICON_PATHS.includes(c.req.path)) {
     return c.text("not found", 404);
   }
   await next();
 });
+
+// Both origins: the vitrine mark (raw artifacts otherwise log a /favicon.ico 404).
+for (const p of FAVICON_PATHS) app.on(["GET", "HEAD"], p, serveFavicon);
 
 // Content: never reads credentials; private artifacts need a signed version segment.
 app.on(["GET", "HEAD"], "/a/*", serveContent);

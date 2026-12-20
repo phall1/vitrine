@@ -1,4 +1,5 @@
 // Small shared helpers: errors, ids, hashing, encoding, content types, edits.
+import type { Context } from "hono";
 
 export const LIMITS = {
   maxFileBytes: 32 * 1024 * 1024,
@@ -28,6 +29,18 @@ export class ApiError extends Error {
 export const bad = (message: string, extra?: Record<string, unknown>) =>
   new ApiError(400, "invalid_request", message, extra);
 export const notFound = (what = "artifact") => new ApiError(404, "not_found", `${what} not found`);
+
+/** Parses a JSON object request body or throws 400 invalid_request. */
+export async function jsonBody(c: Context): Promise<Record<string, unknown>> {
+  let body: unknown;
+  try {
+    body = await c.req.json();
+  } catch {
+    throw bad("request body must be valid JSON");
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body)) throw bad("request body must be a JSON object");
+  return body as Record<string, unknown>;
+}
 
 const B32 = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 export function ulid(now = Date.now()): string {

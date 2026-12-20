@@ -48,6 +48,7 @@
       "devDependencies": {
         "@cloudflare/workers-types": "^5.20261217.1",
         "@types/bun": "latest",
+        "playwright": "^1.66.1",
         "typescript": "^5.9.3",
         "wrangler": "^4.176.0",
       },

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { BRIDGE_SHIM, injectBridge } from "../src/content";
+import { bridgeNonce, bridgeShim, injectBridge } from "../src/content";
 import { applyEdits, validatePath } from "../src/util";
 
 describe("applyEdits", () => {
@@ -26,7 +26,20 @@ describe("validatePath", () => {
 });
 
 describe("injectBridge", () => {
-  test("after <head>", () => expect(injectBridge("<!doctype html><html><head><title>")).toBe(`<!doctype html><html><head>${BRIDGE_SHIM}<title>`));
-  test("never before doctype", () => expect(injectBridge("<!DOCTYPE html><p>x")).toBe(`<!DOCTYPE html>${BRIDGE_SHIM}<p>x`));
-  test("bare fragment", () => expect(injectBridge("<p>x")).toBe(`${BRIDGE_SHIM}<p>x`));
+  const SHIM = bridgeShim();
+  test("after <head>", () => expect(injectBridge("<!doctype html><html><head><title>")).toBe(`<!doctype html><html><head>${SHIM}<title>`));
+  test("never before doctype", () => expect(injectBridge("<!DOCTYPE html><p>x")).toBe(`<!DOCTYPE html>${SHIM}<p>x`));
+  test("bare fragment", () => expect(injectBridge("<p>x")).toBe(`${SHIM}<p>x`));
+  test("nonce is embedded as a JS string literal", () => {
+    expect(injectBridge("<p>x", "abcdefghijklmnop")).toContain('const N="abcdefghijklmnop",');
+    expect(SHIM).toContain("const N=null,");
+  });
+});
+
+describe("bridgeNonce", () => {
+  const u = (q: string) => new URL(`https://c.example/a/x/live/${q}`);
+  test("accepts url-safe 16..128 chars", () => expect(bridgeNonce(u("?vn=" + "a".repeat(32)))).toBe("a".repeat(32)));
+  for (const bad of ["", "?vn=short", "?vn=" + "a".repeat(129), "?vn=" + encodeURIComponent('"aaaaaaaaaaaaaaaaaa')]) {
+    test(`rejects ${JSON.stringify(bad.slice(0, 20))}`, () => expect(bridgeNonce(u(bad))).toBeNull());
+  }
 });

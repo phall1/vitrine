@@ -1,10 +1,11 @@
 // /api/v1 routes — the source of truth. CLI and MCP are thin clients over these.
 import { Hono, type Context } from "hono";
 import { requireAdmin, requireAuth } from "./auth";
-import { artifactUrls } from "./content";
+import { appOrigin, artifactUrls } from "./content";
 import type { AppEnv } from "./env";
 import { GUIDE_MD } from "./generated/assets";
 import { openapi } from "./openapi";
+import { registerStorageRoutes } from "./storage";
 import {
   type ArtifactRow,
   type InputFile,
@@ -34,6 +35,7 @@ import {
   b64Decode,
   bad,
   b64urlDecode,
+  jsonBody,
   b64urlEncode,
   notFound,
   nowIso,
@@ -49,17 +51,6 @@ export const SERVER_VERSION = "0.1.0";
 export const api = new Hono<AppEnv>();
 
 // ---- helpers ----
-
-async function jsonBody(c: Context<AppEnv>): Promise<Record<string, unknown>> {
-  let body: unknown;
-  try {
-    body = await c.req.json();
-  } catch {
-    throw bad("request body must be valid JSON");
-  }
-  if (!body || typeof body !== "object" || Array.isArray(body)) throw bad("request body must be a JSON object");
-  return body as Record<string, unknown>;
-}
 
 function parseJsonFiles(files: unknown, required: boolean): InputFile[] {
   if (files === undefined && !required) return [];
@@ -123,9 +114,26 @@ async function artifactJson(c: Context<AppEnv>, a: ArtifactRow) {
   };
 }
 
+const truthy = (v: string | undefined) => v === "1" || v === "true" || v === "yes";
+
+/** Compact version for write responses; the full file manifest only with ?verbose=1. */
+export function versionSummary(v: Version) {
+  return {
+    id: v.id,
+    parent_version: v.parent_version,
+    label: v.label,
+    created_at: v.created_at,
+    created_by: v.created_by,
+    file_count: Object.keys(v.files).length,
+    total_size: v.total_size,
+  };
+}
+
+/** `{artifact, version, urls}`; urls appear once, at the top level. */
 async function publishResult(c: Context<AppEnv>, r: { artifact: ArtifactRow; version: Version }, status: 200 | 201 = 200) {
-  const artifact = await artifactJson(c, r.artifact);
-  return c.json({ artifact, version: r.version, urls: artifact.urls }, status);
+  const { urls, ...artifact } = await artifactJson(c, r.artifact);
+  const version = truthy(c.req.query("verbose")) ? r.version : versionSummary(r.version);
+  return c.json({ artifact, version, urls }, status);
 }
 
 function strList(v: unknown, name: string): string[] {
@@ -143,7 +151,7 @@ api.get("/whoami", (c) => {
   return c.json({ principal: auth.principal, via: auth.via, admin: auth.admin });
 });
 
-api.get("/openapi.json", (c) => c.json(openapi(new URL(c.req.url).origin)));
+api.get("/openapi.json", (c) => c.json(openapi(appOrigin(c))));
 
 export type GuideTopic = { slug: string; title: string; body: string };
 
@@ -412,7 +420,8 @@ api.post("/artifacts/:id/rollback", async (c) => {
   const auth = requireAuth(c);
   const a = await loadOwned(c.env, c.req.param("id"), auth);
   const body = await jsonBody(c);
-  const base = requireBase(a, body.base_version);
+  // base_version is advisory here: checked when given; otherwise the current live version is the base.
+  const base = body.base_version == null ? a.live_version! : requireBase(a, body.base_version);
   if (typeof body.version !== "string") throw bad("version is required");
   const target = await resolveVersion(c.env, a, body.version);
   const r = await commitVersion(c.env, {
@@ -426,78 +435,9 @@ api.post("/artifacts/:id/rollback", async (c) => {
   return publishResult(c, r, 201);
 });
 
-// ---- KV ----
+// ---- storage (KV) ----
 
-function validateKey(k: string): string {
-  if (!k || k.length > LIMITS.maxKvKeyLength || /[\u0000-\u001f]/.test(k)) {
-    throw bad(`key must be 1..${LIMITS.maxKvKeyLength} chars without control characters`);
-  }
-  return k;
-}
-
-async function kvOwned(c: Context<AppEnv>): Promise<ArtifactRow> {
-  const auth = c.get("auth");
-  const a = await loadViewable(c.env, c.req.param("id")!, auth);
-  if (!auth) throw new ApiError(401, "unauthorized", "writing KV requires authentication as the artifact owner");
-  if (!isOwner(a, auth)) throw new ApiError(403, "forbidden", "KV is read-only for non-owners");
-  return a;
-}
-
-api.get("/artifacts/:id/kv", async (c) => {
-  const a = await loadViewable(c.env, c.req.param("id"), c.get("auth"));
-  const prefix = c.req.query("prefix") ?? "";
-  const { results } = await c.env.DB.prepare(
-    "SELECT key, length(value) AS size, updated_at FROM kv WHERE artifact_id = ? AND substr(key, 1, ?) = ? ORDER BY key LIMIT ?",
-  )
-    .bind(a.id, prefix.length, prefix, LIMITS.maxKvKeysPerArtifact)
-    .all();
-  return c.json({ artifact_id: a.id, keys: results });
-});
-
-api.get("/artifacts/:id/kv/:key{.+}", async (c) => {
-  const a = await loadViewable(c.env, c.req.param("id"), c.get("auth"));
-  const key = validateKey(c.req.param("key"));
-  const row = await c.env.DB.prepare("SELECT value, updated_at FROM kv WHERE artifact_id = ? AND key = ?")
-    .bind(a.id, key)
-    .first<{ value: string; updated_at: string }>();
-  if (!row) {
-    // ?optional=1 lets browsers probe without a logged 404 (the storage bridge uses it).
-    if (c.req.query("optional")) return c.json({ key, value: null, updated_at: null, found: false });
-    throw new ApiError(404, "not_found", `key ${key} not found`, { key });
-  }
-  return c.json({ key, value: JSON.parse(row.value), updated_at: row.updated_at, found: true });
-});
-
-api.put("/artifacts/:id/kv/:key{.+}", async (c) => {
-  const a = await kvOwned(c);
-  const key = validateKey(c.req.param("key"));
-  const body = await jsonBody(c);
-  if (!("value" in body)) throw bad('body must be {"value": <any JSON>}');
-  const value = JSON.stringify(body.value);
-  if (new TextEncoder().encode(value).byteLength > LIMITS.maxKvValueBytes) {
-    throw new ApiError(413, "payload_too_large", `value exceeds ${LIMITS.maxKvValueBytes} bytes`, { limits: LIMITS });
-  }
-  const count = await c.env.DB.prepare("SELECT count(*) AS n FROM kv WHERE artifact_id = ? AND key != ?")
-    .bind(a.id, key)
-    .first<{ n: number }>();
-  if ((count?.n ?? 0) >= LIMITS.maxKvKeysPerArtifact) {
-    throw new ApiError(413, "payload_too_large", `artifact already has ${LIMITS.maxKvKeysPerArtifact} keys`);
-  }
-  const updated_at = nowIso();
-  await c.env.DB.prepare(
-    "INSERT INTO kv (artifact_id, key, value, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT (artifact_id, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
-  )
-    .bind(a.id, key, value, updated_at)
-    .run();
-  return c.json({ key, value: body.value, updated_at });
-});
-
-api.delete("/artifacts/:id/kv/:key{.+}", async (c) => {
-  const a = await kvOwned(c);
-  const key = validateKey(c.req.param("key"));
-  const r = await c.env.DB.prepare("DELETE FROM kv WHERE artifact_id = ? AND key = ?").bind(a.id, key).run();
-  return c.json({ deleted: r.meta.changes > 0, key });
-});
+registerStorageRoutes(api);
 
 api.all("*", () => {
   throw new ApiError(404, "not_found", "no such API route; see /api/v1/openapi.json");

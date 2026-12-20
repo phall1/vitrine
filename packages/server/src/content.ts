@@ -64,19 +64,49 @@ export async function artifactUrls(c: Context<AppEnv>, a: ArtifactRow, opts: { s
 }
 
 // ---- storage bridge shim, injected into served HTML documents ----
+// The viewer loads the frame with ?vn=<nonce> (fresh per load); the shim echoes that nonce on every
+// message and the viewer answers only the current one. A page reached by navigating inside the frame
+// has no nonce, so it never gets the previous artifact's storage.
 
-export const BRIDGE_SHIM = `<script data-vitrine-bridge>(()=>{if(window.vitrine)return;const P=new Map,R=Math.random().toString(36).slice(2);let n=0;addEventListener("message",e=>{const d=e.data;if(!d||d.vitrine!==1||e.source!==parent||!P.has(d.id))return;const p=P.get(d.id);P.delete(d.id);clearTimeout(p.t);d.ok?p.res(d.result):p.rej(new Error(d.error||"vitrine storage error"))});const call=(op,a)=>new Promise((res,rej)=>{if(parent===window)return rej(new Error("vitrine.storage is only available inside the vitrine viewer (/v/<id>)"));const id=R+":"+ ++n;const t=setTimeout(()=>{P.delete(id);rej(new Error("vitrine.storage timed out"))},15000);P.set(id,{res,rej,t});parent.postMessage({vitrine:1,id,op,...a},"*")});window.vitrine={storage:{get:k=>call("get",{key:k}),set:(k,v)=>call("set",{key:k,value:v}),delete:k=>call("delete",{key:k}),list:p=>call("list",{prefix:p||""})}}})();</script>`;
+const NONCE_RE = /^[A-Za-z0-9_-]{16,128}$/;
+
+/** The bridge nonce from a content URL's `vn` query parameter, if well-formed. */
+export function bridgeNonce(url: URL): string | null {
+  const vn = url.searchParams.get("vn");
+  return vn && NONCE_RE.test(vn) ? vn : null;
+}
+
+const SHIM_JS = `(()=>{if(window.vitrine)return;const N=__NONCE__,P=new Map,R=Math.random().toString(36).slice(2);let n=0;
+const live=parent!==window&&!!N;
+const E=(code,m)=>Object.assign(new Error(m),{code});
+addEventListener("message",e=>{const d=e.data;if(!d||d.vitrine!==1||e.source!==parent||!P.has(d.id))return;const p=P.get(d.id);P.delete(d.id);clearTimeout(p.t);d.ok?p.res(d.result):p.rej(E(d.code||"error",d.error||"vitrine storage error"))});
+const call=(op,a)=>new Promise((res,rej)=>{if(!live)return rej(E("unavailable","vitrine.storage works only on the page the vitrine viewer (/v/<id>) loaded; not when opened raw or after navigating inside the frame"));const id=R+":"+ ++n;const t=setTimeout(()=>{P.delete(id);rej(E("timeout","vitrine.storage timed out"))},15000);P.set(id,{res,rej,t});parent.postMessage({vitrine:1,nonce:N,id,op,...a},"*")});
+const S=o=>o&&typeof o==="object"&&o.scope||undefined;
+const V={id:null,isOwner:false,canWrite:false,available:false};
+const v=window.vitrine={viewer:V,storage:{
+get:(k,o)=>call("get",{key:k,scope:S(o)}),
+set:(k,val,o)=>call("set",{key:k,value:val,scope:S(o)}),
+delete:(k,o)=>call("delete",{key:k,scope:S(o)}),
+list:(p,o)=>{if(p&&typeof p==="object"){o=p;p=""}return call("list",{prefix:p||"",scope:S(o)})},
+incr:(k,d,o)=>{if(d&&typeof d==="object"){o=d;d=undefined}return call("incr",{key:k,delta:d===undefined?1:d,scope:S(o)})}}};
+v.ready=live?call("hello",{}).then(r=>v.viewer=Object.assign({},r,{available:true}),()=>V):Promise.resolve(V);})();`;
+
+/** The bridge `<script>`; `nonce` comes from the viewer's frame URL (null outside the viewer). */
+export function bridgeShim(nonce: string | null = null): string {
+  return `<script data-vitrine-bridge>${SHIM_JS.replace("__NONCE__", JSON.stringify(nonce)).replace(/\n/g, "")}</script>`;
+}
 
 /** Inserts the bridge shim right after <head>, else after the doctype/<html>, never before the doctype. */
-export function injectBridge(html: string): string {
+export function injectBridge(html: string, nonce: string | null = null): string {
+  const shim = bridgeShim(nonce);
   for (const re of [/<head(\s[^>]*)?>/i, /<html(\s[^>]*)?>/i, /<!doctype[^>]*>/i]) {
     const m = re.exec(html);
     if (m) {
       const at = m.index + m[0].length;
-      return html.slice(0, at) + BRIDGE_SHIM + html.slice(at);
+      return html.slice(0, at) + shim + html.slice(at);
     }
   }
-  return BRIDGE_SHIM + html;
+  return shim + html;
 }
 
 export function contentHeaders(h: Headers): void {
@@ -121,19 +151,27 @@ export async function serveContent(c: Context<AppEnv>): Promise<Response> {
   if (!v || !file) return plain(404, "not found");
 
   const etag = `"${file.sha256}"`;
-  const headers = new Headers({ "Content-Type": file.content_type, ETag: etag });
+  const headers = new Headers({ "Content-Type": file.content_type });
   contentHeaders(headers);
+  const isHtml = file.content_type.startsWith("text/html");
+  const nonce = isHtml ? bridgeNonce(url) : null;
   const cacheable = ref.version !== "live";
-  headers.set(
-    "Cache-Control",
-    !cacheable ? "no-cache" : ref.signed ? "private, max-age=3600" : "public, max-age=31536000, immutable",
-  );
-  if (c.req.header("if-none-match") === etag) return new Response(null, { status: 304, headers });
+  if (nonce) {
+    // Carries a per-load bridge nonce: never cache or revalidate this body.
+    headers.set("Cache-Control", "no-store");
+  } else {
+    headers.set("ETag", etag);
+    headers.set(
+      "Cache-Control",
+      !cacheable ? "no-cache" : ref.signed ? "private, max-age=3600" : "public, max-age=31536000, immutable",
+    );
+    if (c.req.header("if-none-match") === etag) return new Response(null, { status: 304, headers });
+  }
 
   const obj = await c.env.BLOBS.get(`blobs/${file.sha256}`);
   if (!obj) return plain(500, "blob missing");
-  if (file.content_type.startsWith("text/html")) {
-    return new Response(c.req.method === "HEAD" ? null : injectBridge(await obj.text()), { headers });
+  if (isHtml) {
+    return new Response(c.req.method === "HEAD" ? null : injectBridge(await obj.text(), nonce), { headers });
   }
   headers.set("Content-Length", String(file.size));
   return new Response(c.req.method === "HEAD" ? null : obj.body, { headers });

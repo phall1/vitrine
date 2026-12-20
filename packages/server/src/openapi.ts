@@ -5,7 +5,17 @@ const json = (schema: unknown) => ({ "application/json": { schema } });
 const ok = (schema: unknown, description = "OK") => ({ description, content: json(schema) });
 const err = (description: string) => ({ description, content: json(ref("Error")) });
 const idParam = { name: "id", in: "path", required: true, schema: { type: "string" } };
-const keyParam = { name: "key", in: "path", required: true, schema: { type: "string" } };
+const keyParam = { name: "key", in: "path", required: true, schema: { type: "string" }, description: "URL-encoded; may contain /" };
+const scopeParam = {
+  name: "scope",
+  in: "query",
+  schema: { type: "string", enum: ["shared", "user"], default: "shared" },
+  description: "shared: one namespace per artifact (anonymous read-only). user: the caller's own namespace (identified callers only).",
+};
+const verboseParam = { name: "verbose", in: "query", schema: { type: "string", enum: ["1"] }, description: "Return the full file manifest in version" };
+const obj = (properties: Record<string, unknown>, required?: string[]) => ({ type: "object", properties, ...(required ? { required } : {}) });
+const str = { type: "string" };
+const nullableStr = { type: ["string", "null"] };
 const body = (schema: unknown) => ({ required: true, content: json(schema) });
 
 const common = {
@@ -15,6 +25,7 @@ const common = {
   "404": err("not_found"),
 };
 const writeErrors = { ...common, "409": err("conflict (includes live_version)"), "413": err("payload_too_large") };
+const kvWriteErrors = { ...common, "403": err("read_only (anonymous write to shared scope) | forbidden"), "413": err("payload_too_large") };
 
 export function openapi(server: string) {
   return {
@@ -45,6 +56,8 @@ export function openapi(server: string) {
                 "conflict",
                 "edit_failed",
                 "payload_too_large",
+                "read_only",
+                "not_a_number",
                 "unknown_topic",
                 "internal",
               ],
@@ -103,26 +116,87 @@ export function openapi(server: string) {
             files: { type: "object", additionalProperties: ref("FileEntry") },
           },
         },
+        Urls: obj({
+          viewer: { type: "string", description: "Share this: the viewer page on the app origin" },
+          live: { type: "string", description: "Raw content of the live version (content origin)" },
+          version: { type: "string", description: "Raw content pinned to live_version" },
+          preview: { type: "string", description: "Signed content URL (owner, private artifacts, 12h)" },
+          api: str,
+        }),
+        VersionSummary: obj({
+          id: str,
+          parent_version: nullableStr,
+          label: nullableStr,
+          created_at: str,
+          created_by: str,
+          file_count: { type: "integer" },
+          total_size: { type: "integer" },
+        }),
         PublishResult: {
           type: "object",
-          properties: { artifact: ref("Artifact"), version: ref("Version"), urls: { type: "object" } },
+          description: "urls appear once, at the top level. version is a VersionSummary unless ?verbose=1 (then a Version with files).",
+          properties: {
+            artifact: { allOf: [ref("Artifact")], description: "Artifact without urls" },
+            version: { oneOf: [ref("VersionSummary"), ref("Version")] },
+            urls: ref("Urls"),
+          },
         },
+        EditFailed: {
+          allOf: [
+            ref("Error"),
+            obj({
+              error: { const: "edit_failed" },
+              index: { type: "integer", description: "Index of the failing edit" },
+              reason: { type: "string", enum: ["not_found", "ambiguous"] },
+              matches: { type: "integer" },
+              path: str,
+            }),
+          ],
+        },
+        ArtifactList: obj({ artifacts: { type: "array", items: ref("Artifact") }, next_cursor: nullableStr }),
+        FileList: obj({ artifact_id: str, version: str, files: { type: "object", additionalProperties: ref("FileEntry") } }),
+        VersionList: obj({
+          artifact_id: str,
+          live_version: str,
+          versions: { type: "array", items: ref("VersionSummary") },
+        }),
+        Deleted: obj({ deleted: { type: "boolean" }, id: str }),
+        Health: obj({ ok: { type: "boolean" }, version: str }),
+        Whoami: obj({ principal: str, via: { type: "string", enum: ["token", "bootstrap", "cookie", "tailscale", "access"] }, admin: { type: "boolean" } }),
+        Token: obj({ id: str, token: { type: "string", description: "Secret; shown once" }, principal: str, name: str, created_at: str }),
+        TokenList: obj({
+          tokens: { type: "array", items: obj({ id: str, principal: str, name: str, created_at: str, revoked_at: nullableStr }) },
+        }),
+        KvValue: obj({ key: str, scope: { type: "string", enum: ["shared", "user"] }, value: {}, updated_at: nullableStr, found: { type: "boolean" } }),
+        KvWrite: obj({ key: str, scope: { type: "string", enum: ["shared", "user"] }, value: {}, updated_at: str }),
+        KvDeleted: obj({ deleted: { type: "boolean" }, key: str, scope: { type: "string", enum: ["shared", "user"] } }),
+        KvList: obj({
+          artifact_id: str,
+          scope: { type: "string", enum: ["shared", "user"] },
+          keys: { type: "array", items: obj({ key: str, size: { type: "integer" }, updated_at: str }) },
+        }),
       },
     },
     security: [{ bearer: [] }],
     paths: {
-      "/health": { get: { summary: "Health", security: [], responses: { "200": ok({ type: "object" }) } } },
-      "/whoami": { get: { summary: "Current principal", responses: { "200": ok({ type: "object" }), ...common } } },
+      "/health": { get: { summary: "Health", security: [], responses: { "200": ok(ref("Health")) } } },
+      "/whoami": { get: { summary: "Current principal", responses: { "200": ok(ref("Whoami")), ...common } } },
       "/guide": {
         get: {
           summary: "Agent guide (markdown)",
           security: [],
           parameters: [{ name: "topic", in: "query", schema: { type: "string" } }],
-          responses: { "200": { description: "markdown", content: { "text/markdown": { schema: { type: "string" } } } } },
+          responses: {
+            "200": {
+              description: "markdown (or {topics, text} with format=json)",
+              content: { "text/markdown": { schema: str }, "application/json": { schema: obj({ topics: { type: "array", items: str }, text: str }) } },
+            },
+            "404": err("unknown_topic (includes topics)"),
+          },
         },
       },
       "/tokens": {
-        get: { summary: "List tokens (admin)", responses: { "200": ok({ type: "object" }), ...common } },
+        get: { summary: "List tokens (admin)", responses: { "200": ok(ref("TokenList")), ...common } },
         post: {
           summary: "Create token (admin). Secret is returned once.",
           requestBody: body({
@@ -130,14 +204,14 @@ export function openapi(server: string) {
             required: ["name"],
             properties: { name: { type: "string" }, principal: { type: "string" } },
           }),
-          responses: { "201": ok({ type: "object" }), ...common },
+          responses: { "201": ok(ref("Token")), ...common },
         },
       },
       "/tokens/{tid}": {
         delete: {
           summary: "Revoke token (admin)",
           parameters: [{ name: "tid", in: "path", required: true, schema: { type: "string" } }],
-          responses: { "200": ok({ type: "object" }), ...common },
+          responses: { "200": ok(obj({ revoked: { type: "boolean" }, id: str })), ...common },
         },
       },
       "/artifacts": {
@@ -145,12 +219,13 @@ export function openapi(server: string) {
           summary: "List my artifacts, or public ones with scope=public",
           parameters: ["scope", "query", "cursor", "limit"].map((name) => ({ name, in: "query", schema: { type: "string" } })),
           responses: {
-            "200": ok({ type: "object", properties: { artifacts: { type: "array", items: ref("Artifact") }, next_cursor: { type: ["string", "null"] } } }),
+            "200": ok(ref("ArtifactList")),
             ...common,
           },
         },
         post: {
           summary: "Create an artifact (index.html required). JSON or multipart.",
+          parameters: [verboseParam],
           requestBody: body({
             type: "object",
             required: ["files"],
@@ -181,11 +256,11 @@ export function openapi(server: string) {
           }),
           responses: { "200": ok(ref("Artifact")), ...writeErrors },
         },
-        delete: { summary: "Soft delete", responses: { "200": ok({ type: "object" }), ...common } },
+        delete: { summary: "Soft delete", responses: { "200": ok(ref("Deleted")), ...common } },
       },
       "/artifacts/{id}/files": {
         parameters: [idParam, { name: "version", in: "query", schema: { type: "string" } }],
-        get: { summary: "File list of a version (default live)", responses: { "200": ok({ type: "object" }), ...common } },
+        get: { summary: "File list of a version (default live)", responses: { "200": ok(ref("FileList")), ...common } },
       },
       "/artifacts/{id}/files/{path}": {
         parameters: [
@@ -193,13 +268,17 @@ export function openapi(server: string) {
           { name: "path", in: "path", required: true, schema: { type: "string" } },
           { name: "version", in: "query", schema: { type: "string" } },
         ],
-        get: { summary: "Raw file bytes", responses: { "200": { description: "file" }, ...common } },
+        get: {
+          summary: "Raw file bytes (sandbox CSP, Content-Disposition: attachment)",
+          responses: { "200": { description: "file bytes; X-Vitrine-Version header", content: { "*/*": { schema: { type: "string", format: "binary" } } } }, ...common },
+        },
       },
       "/artifacts/{id}/versions": {
         parameters: [idParam],
-        get: { summary: "Version history, newest first", responses: { "200": ok({ type: "object" }), ...common } },
+        get: { summary: "Version history, newest first", responses: { "200": ok(ref("VersionList")), ...common } },
         post: {
           summary: "Publish a new version",
+          parameters: [verboseParam],
           requestBody: body({
             type: "object",
             required: ["base_version"],
@@ -223,6 +302,7 @@ export function openapi(server: string) {
         parameters: [idParam],
         post: {
           summary: "Atomic exact-text edits to one file, published as a new version",
+          parameters: [verboseParam],
           requestBody: body({
             type: "object",
             required: ["base_version", "edits"],
@@ -236,34 +316,53 @@ export function openapi(server: string) {
               },
             },
           }),
-          responses: { "201": ok(ref("PublishResult")), "422": err("edit_failed (index, reason, matches)"), ...writeErrors },
+          responses: {
+            "201": ok(ref("PublishResult")),
+            "422": { description: "edit_failed: an old_text matched 0 or 2+ times; nothing was published", content: json(ref("EditFailed")) },
+            ...writeErrors,
+          },
         },
       },
       "/artifacts/{id}/rollback": {
         parameters: [idParam],
         post: {
           summary: "Publish a new version identical to an earlier one",
+          parameters: [verboseParam],
           requestBody: body({
             type: "object",
-            required: ["version", "base_version"],
-            properties: { version: { type: "string" }, base_version: { type: "string" }, label: { type: "string" } },
+            required: ["version"],
+            properties: {
+              version: { type: "string" },
+              base_version: { type: "string", description: "Optional (advisory); checked if present, else the live version is used" },
+              label: { type: "string" },
+            },
           }),
           responses: { "201": ok(ref("PublishResult")), ...writeErrors },
         },
       },
       "/artifacts/{id}/kv": {
-        parameters: [idParam, { name: "prefix", in: "query", schema: { type: "string" } }],
-        get: { summary: "List KV keys", responses: { "200": ok({ type: "object" }), ...common } },
+        parameters: [idParam, { name: "prefix", in: "query", schema: str }, scopeParam],
+        get: { summary: "List storage keys", security: [], responses: { "200": ok(ref("KvList")), ...common } },
       },
       "/artifacts/{id}/kv/{key}": {
-        parameters: [idParam, keyParam],
-        get: { summary: "Get KV value", responses: { "200": ok({ type: "object" }), ...common } },
-        put: {
-          summary: "Set KV value (owner)",
-          requestBody: body({ type: "object", required: ["value"], properties: { value: {} } }),
-          responses: { "200": ok({ type: "object" }), ...writeErrors },
+        parameters: [idParam, keyParam, scopeParam],
+        get: {
+          summary: "Get a storage value (404 if missing, or found:false with optional=1)",
+          security: [],
+          parameters: [{ name: "optional", in: "query", schema: { type: "string", enum: ["1"] } }],
+          responses: { "200": ok(ref("KvValue")), ...common },
         },
-        delete: { summary: "Delete KV key (owner)", responses: { "200": ok({ type: "object" }), ...common } },
+        put: {
+          summary: "Set a storage value (owner or any identified viewer)",
+          requestBody: body({ type: "object", required: ["value"], properties: { value: {} } }),
+          responses: { "200": ok(ref("KvWrite")), ...kvWriteErrors },
+        },
+        post: {
+          summary: "Atomic increment: adds delta (default 1); a missing key starts at 0",
+          requestBody: body({ type: "object", required: ["op"], properties: { op: { const: "incr" }, delta: { type: "number", default: 1 } } }),
+          responses: { "200": ok(ref("KvWrite")), "409": err("not_a_number (existing value is not a number)"), ...kvWriteErrors },
+        },
+        delete: { summary: "Delete a storage key", responses: { "200": ok(ref("KvDeleted")), ...kvWriteErrors } },
       },
     },
   };

@@ -5,6 +5,7 @@ import { SESSION_COOKIE, authMiddleware, principalForToken } from "./auth";
 import { SANDBOX, appOrigin, contentOrigin, signSegment } from "./content";
 import type { AppEnv } from "./env";
 import { type ArtifactRow, canView, getArtifact, getVersion, isOwner } from "./store";
+import { viewerInfo } from "./storage";
 import { escapeHtml } from "./util";
 
 // ---- tiny escaping template ----
@@ -93,7 +94,7 @@ function page(c: Context<AppEnv>, opts: { title: string; body: Raw; nonce: strin
   ].join("; ");
   const doc = h`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${opts.title}</title><meta name="referrer" content="no-referrer">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='2.5' y='1.5' width='11' height='13' fill='none' stroke='%239b3317'/%3E%3Cpath d='M5 12 11 4' stroke='%23a3803f'/%3E%3C/svg%3E">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <style nonce="${opts.nonce}">${new Raw(CSS)}</style></head>
 <body class="${opts.bodyClass ?? ""}">${opts.body}${opts.script ? h`<script nonce="${opts.nonce}">${new Raw(opts.script)}</script>` : ""}</body></html>`;
   return c.html(doc.s, (opts.status ?? 200) as 200, {
@@ -242,36 +243,55 @@ function notice(c: Context<AppEnv>, status: number, title: string, text: string)
 
 const VIEWER_JS = `
 const cfg=JSON.parse(document.getElementById('cfg').textContent);
-const frame=document.getElementById('case');
 const sel=document.getElementById('ver');
 if(sel)sel.addEventListener('change',()=>{location.href='/v/'+cfg.id+(sel.value===cfg.live?'':'?version='+encodeURIComponent(sel.value))});
 const vis=document.getElementById('vis');
 if(vis)vis.addEventListener('change',async()=>{vis.disabled=true;const r=await fetch('/api/v1/artifacts/'+cfg.id,{method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify({visibility:vis.value})});if(!r.ok){alert('Could not change visibility: '+(await r.text()))}location.reload()});
 const cp=document.getElementById('copy');
-if(cp)cp.addEventListener('click',async()=>{await navigator.clipboard.writeText(location.origin+'/v/'+cfg.id);cp.textContent='copied';setTimeout(()=>cp.textContent='copy link',1400)});
+if(cp)cp.addEventListener('click',async()=>{await navigator.clipboard.writeText(cfg.viewerUrl);cp.textContent='copied';setTimeout(()=>cp.textContent='copy link',1400)});
 const kv='/api/v1/artifacts/'+cfg.id+'/kv';
+const CODES={read_only:'read_only',unauthorized:'unauthorized',forbidden:'read_only',not_found:'not_found',payload_too_large:'too_large',invalid_request:'invalid',not_a_number:'not_a_number'};
+const fail=(code,msg)=>Object.assign(new Error(msg),{code});
+// Storage bridge nonce: fresh per frame load. The frame src carries it; the content server injects it
+// into the page's bridge; only messages echoing the current nonce are answered. When the frame
+// navigates on its own (second load event) the nonce is rotated, so the new page is refused.
+const rnd=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
+let vn=rnd(),loads=0;
+const frame=document.createElement('iframe');
+frame.id='case';frame.setAttribute('sandbox',cfg.sandbox);frame.setAttribute('allow','fullscreen; clipboard-write');
+frame.setAttribute('referrerpolicy','no-referrer');frame.title=cfg.title;
+frame.addEventListener('load',()=>{if(++loads>1)vn=rnd()});
+frame.src=cfg.src+(cfg.src.includes('?')?'&':'?')+'vn='+vn;
+document.getElementById('glass').appendChild(frame);
 async function op(d){
+  if(d.op==='hello')return cfg.viewer;
+  const scope=d.scope===undefined||d.scope===null?'shared':d.scope;
+  if(scope!=='shared'&&scope!=='user')throw fail('invalid','scope must be "shared" or "user"');
   const key=d.key;
-  if(d.op!=='list'&&(typeof key!=='string'||!key))throw new Error('key must be a non-empty string');
-  const u=kv+'/'+encodeURIComponent(key);
+  if(d.op!=='list'&&(typeof key!=='string'||!key))throw fail('invalid','key must be a non-empty string');
+  const u=kv+'/'+encodeURIComponent(key)+'?scope='+scope;
+  const json=(m,b)=>({method:m,headers:{'content-type':'application/json'},body:JSON.stringify(b)});
   let r;
-  if(d.op==='get'){r=await fetch(u+'?optional=1');}
-  else if(d.op==='set'){r=await fetch(u,{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({value:d.value===undefined?null:d.value})});}
+  if(d.op==='get'){r=await fetch(u+'&optional=1');}
+  else if(d.op==='set'){r=await fetch(u,json('PUT',{value:d.value===undefined?null:d.value}));}
+  else if(d.op==='incr'){r=await fetch(u,json('POST',{op:'incr',delta:d.delta}));}
   else if(d.op==='delete'){r=await fetch(u,{method:'DELETE'});}
-  else if(d.op==='list'){r=await fetch(kv+'?prefix='+encodeURIComponent(d.prefix||''));}
-  else throw new Error('unknown op '+d.op);
+  else if(d.op==='list'){r=await fetch(kv+'?scope='+scope+'&prefix='+encodeURIComponent(d.prefix||''));}
+  else throw fail('invalid','unknown op '+d.op);
   const body=await r.json().catch(()=>({}));
-  if(!r.ok)throw new Error(r.status===401||r.status===403?'vitrine.storage is read-only for this viewer':(body.message||('HTTP '+r.status)));
+  if(!r.ok)throw fail(CODES[body.error]||'error',body.message||('HTTP '+r.status));
   if(d.op==='get')return body.value;
   if(d.op==='list')return body.keys.map(k=>k.key);
   if(d.op==='delete')return body.deleted;
+  if(d.op==='incr')return body.value;
   return true;
 }
 addEventListener('message',async e=>{
   if(e.source!==frame.contentWindow)return;
   const d=e.data;if(!d||d.vitrine!==1||typeof d.op!=='string')return;
   let reply;
-  try{reply={ok:true,result:await op(d)}}catch(err){reply={ok:false,error:String(err&&err.message||err)}}
+  if(d.nonce!==vn)reply={ok:false,code:'forbidden',error:'vitrine.storage refused: this page was not loaded by the viewer (navigated inside the frame?)'};
+  else try{reply={ok:true,result:await op(d)}}catch(err){reply={ok:false,code:err&&err.code||'error',error:String(err&&err.message||err)}}
   e.source.postMessage(Object.assign({vitrine:1,id:d.id},reply),'*');
 });`;
 
@@ -293,7 +313,15 @@ ui.get("/v/:id", async (c) => {
     .bind(a.id)
     .all<{ id: string; label: string | null; created_at: string }>();
   const n = nonce();
-  const cfg = JSON.stringify({ id: a.id, live: a.live_version }).replace(/</g, "\\u003c");
+  const cfg = JSON.stringify({
+    id: a.id,
+    live: a.live_version,
+    src,
+    sandbox: SANDBOX,
+    title: a.title,
+    viewerUrl: `${appOrigin(c)}/v/${a.id}`,
+    viewer: viewerInfo(a, auth),
+  }).replace(/</g, "\\u003c");
   const verOpts = versions.map(
     (x) =>
       h`<option value="${x.id}" ${x.id === v.id ? new Raw("selected") : ""}>${x.id === a.live_version ? "● live — " : ""}${x.label || x.id.slice(0, 12)} · ${ago(x.created_at)}</option>`,
@@ -312,7 +340,7 @@ ui.get("/v/:id", async (c) => {
 <div><div class="caps">${catNo(a.id)} · ${a.icon} · ${a.owner}</div><h1 class="t">${a.title}</h1></div>
 <div class="ctl"><select id="ver" title="Version">${verOpts}</select>${visCtl}
 <button class="ghost" id="copy" type="button">copy link</button><a class="btn" href="${src}" target="_blank" rel="noopener noreferrer">open raw ↗</a></div></div>
-<div class="stage"><div class="glass"><iframe id="case" src="${src}" sandbox="${SANDBOX}" allow="fullscreen; clipboard-write" referrerpolicy="no-referrer" title="${a.title}"></iframe></div></div>
+<div class="stage"><div class="glass" id="glass"><noscript><p class="notice">The viewer needs JavaScript. <a href="${src}">Open the artifact raw</a>.</p></noscript></div></div>
 <script type="application/json" id="cfg" nonce="${n}">${new Raw(cfg)}</script>`,
   });
 });
