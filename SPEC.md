@@ -34,7 +34,8 @@ evals/            eval harness: agents build artifacts via vitrine only; Playwri
   `files`: map path → {sha256, size, content_type}. Immutable. Files stored content-addressed in R2
   under `blobs/<sha256>`.
 - **Token**: `id`, hashed secret, `principal`, `name`, `created_at`, `revoked_at`.
-- **KV per artifact** (v1 runtime storage): `artifact_id`, `key`, `value` (JSON, ≤64 KiB), `updated_at`.
+- **Storage per artifact** (runtime storage, table `storage`): `artifact_id`, `principal` (`''` = shared
+  scope, else that viewer's user scope), `key`, `value` (JSON, ≤64 KiB), `updated_at`.
 
 ## Auth
 - Agents: `Authorization: Bearer vt_<secret>`. Tokens created with `vitrine token create` (admin) or the
@@ -55,10 +56,15 @@ evals/            eval harness: agents build artifacts via vitrine only; Playwri
   `Content-Security-Policy: sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads`
   so even direct navigation to the content URL gets an opaque origin.
 - Content responses: no cookies, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`.
-- Runtime bridge (`window.vitrine.storage.get/set/list/delete`) is a small script injected by the viewer
-  page into nothing — the artifact talks to the parent via `postMessage`; the parent (app origin) does
-  the authenticated KV call, scoped to that artifact, enforcing the viewer's permission
-  (read for viewers, write for owner; unlisted/public viewers get per-artifact shared KV read-only in v1).
+- Runtime bridge (`window.vitrine.storage.get/set/list/delete/incr`, `window.vitrine.viewer`,
+  `window.vitrine.ready`): the artifact talks to the parent via `postMessage`; the parent (app origin) does
+  the authenticated storage call, scoped to that artifact, enforcing the viewer's permission. Scopes:
+  `shared` (default; one namespace per artifact; everyone who can view reads, owner and any identified
+  viewer write; anonymous read-only) and `user` (one namespace per identified viewer). Errors carry a
+  `code` (`read_only`, `unauthorized`, `too_large`, `not_a_number`, `invalid`, `not_found`, `unavailable`,
+  `forbidden`, `timeout`). The viewer answers only messages carrying its current per-load nonce (passed in
+  the frame URL as `?vn=`, injected into the shim by the content server, rotated when the frame navigates),
+  so a page reached by in-frame navigation never gets the first artifact's storage.
 
 ## HTTP API (JSON, all under /api/v1)
 - `GET  /artifacts?query=&cursor=&limit=` — list mine (+ public with `?scope=public`)
@@ -70,10 +76,14 @@ evals/            eval harness: agents build artifacts via vitrine only; Playwri
   `409 {error:"conflict", live_version}` if base_version is not live.
 - `POST /artifacts/:id/edits` — `{base_version, path?="index.html", edits:[{old_text,new_text}]}`.
   Each old_text must match exactly once at time of application or `422` naming the failing edit; atomic.
-- `GET  /artifacts/:id/versions` — history; `POST /artifacts/:id/rollback {version, base_version}`
-- `PATCH /artifacts/:id {visibility?, title?, icon?, base_version}`
+- Write responses are compact `{artifact, version: {id, label, file_count, …}, urls}` (`urls` once, top
+  level); `?verbose=1` returns the full file manifest.
+- `GET  /artifacts/:id/versions` — history; `POST /artifacts/:id/rollback {version, base_version?}`
+  (`base_version` advisory: checked when given)
+- `PATCH /artifacts/:id {visibility?, title?, icon?, base_version?}` (`base_version` advisory)
 - `DELETE /artifacts/:id` — soft delete
-- `GET/PUT/DELETE /artifacts/:id/kv/:key`, `GET /artifacts/:id/kv?prefix=`
+- `GET/PUT/DELETE /artifacts/:id/kv/:key?scope=shared|user`, `POST /artifacts/:id/kv/:key {op:"incr", delta?}`
+  (atomic), `GET /artifacts/:id/kv?prefix=&scope=`
 - `GET  /guide?topic=` — the agent guide (markdown), same text MCP `guide` returns
 - `GET  /openapi.json`
 - Errors: `{error: code, message, ...}` with stable codes. Limits: 32 MiB/file, 64 MiB/version, 256 files.
@@ -81,12 +91,15 @@ evals/            eval harness: agents build artifacts via vitrine only; Playwri
 ## URLs
 - Viewer: `<APP_ORIGIN>/v/<id>` (chrome: title, version picker, share state, "open raw").
 - Raw content: `<CONTENT_ORIGIN or APP_ORIGIN>/a/<id>/<version|live>/<path>`.
-- Home `/`: my artifacts; `/explore`: public ones.
+- Home `/`: my artifacts; `/explore`: public ones. `/favicon.ico`, `/favicon.svg` on both origins.
+- Every URL in a response uses `APP_ORIGIN` / `CONTENT_ORIGIN` (request origin when unset). Clients print
+  server-provided URLs and never build their own.
 
 ## MCP (remote, streamable HTTP at /mcp, bearer auth)
 Tools mirror the API 1:1: `guide`, `list_artifacts`, `get_artifact`, `read_artifact`, `publish`,
-`edit`, `list_versions`, `rollback`, `set_visibility`, `delete_artifact`, `kv_get/kv_set/kv_list`.
-Tool descriptions carry the same rules as the guide (optimistic concurrency, isolation, size limits).
+`edit`, `list_versions`, `rollback`, `set_visibility`, `delete_artifact`, `kv_get/kv_set/kv_incr/kv_delete/kv_list`.
+Shared rules (concurrency, isolation, URLs, limits) are stated once in the server instructions and the
+guide; tool descriptions stay short and specific.
 
 ## CLI
 `vitrine login --url <server> --token <t>` (stores ~/.config/vitrine/config.json; env `VITRINE_URL`,
@@ -94,6 +107,7 @@ Tool descriptions carry the same rules as the guide (optimistic concurrency, iso
 `vitrine edit <id> --base V --old ... --new ...` (or `--edits edits.json`), `vitrine ls`, `vitrine get <id>`,
 `vitrine cat <id> [path]`, `vitrine pull <id> <dir>`, `vitrine share <id> private|unlisted|public`,
 `vitrine versions <id>`, `vitrine rollback <id> <version>`, `vitrine rm <id>`, `vitrine guide [topic]`,
+`vitrine kv ls|get|set|incr|rm <id> … [--scope shared|user]`, `--verbose` on writes,
 `vitrine token create <name>`. Every command supports `--json`. Exit codes: 0 ok, 2 usage, 3 conflict, 4 auth, 1 other.
 
 ## Done-when (v1)
@@ -124,7 +138,8 @@ Recorded by the server implementation; docs/API.md is the detailed reference.
   every served HTML document (after `<head>`); it talks to the viewer page via `postMessage`. Outside the viewer
   its calls reject. Missing keys resolve to `null`.
 - **Rollback** publishes a new version (parent = base) whose files equal the target; history is append-only.
-- **PATCH `base_version`** is optional (checked when present) so visibility/title changes need no re-read.
+- **PATCH and rollback `base_version`** are optional (checked when present) so visibility/title changes and
+  rollbacks need no re-read; the CLI fetches the live version when `--base` is omitted and says so.
 - **Ambient credentials** (session cookie, Tailscale header, Access JWT) are accepted for non-GET API calls only
   from the app origin (Origin / Sec-Fetch-Site check). `/mcp` accepts bearer tokens only.
 - **Viewer login:** `/login` accepts a token and stores it in an HttpOnly SameSite=Strict cookie on the app origin.

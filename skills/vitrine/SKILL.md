@@ -29,13 +29,17 @@ vitrine publish page.html --title "Q3 report"   # single file -> index.html
 vitrine publish ./site/                         # directory: must contain index.html
 ```
 
-Output gives the artifact `id`, the `version`, and the `viewer` URL. Give the user the viewer URL.
-New artifacts are private. Add `--json` to any command for machine-readable output.
+Output gives the artifact `id`, the `version`, and the `viewer` URL. Give the user the viewer URL exactly
+as printed: it uses the server's public origin, which may differ from `VITRINE_URL`. New artifacts are
+private. Add `--json` to any command for machine-readable output (`--verbose` adds the file manifest).
 
 Rules for the page:
 - `index.html` is the entry point. Use relative paths for your own assets (`css/site.css`, `img/x.png`).
 - The page runs sandboxed in an opaque origin: no cookies, no `localStorage` guarantees, no access to
-  the vitrine app. For persistence use `window.vitrine.storage.get/set/list/delete` (per-artifact KV).
+  the vitrine app. For persistence use `window.vitrine.storage` (`get/set/list/delete/incr`): the
+  `shared` scope (default) is one store every viewer reads and identified viewers write; pass
+  `{scope: "user"}` for per-viewer state. `await window.vitrine.ready` gives `vitrine.viewer`
+  (`{id, isOwner, canWrite, available}`). See `vitrine guide storage`.
 - Limits: 32 MiB per file, 64 MiB per version, 256 files. Dotfiles and `node_modules` are skipped.
 
 ## Update (always pass the version you read)
@@ -44,8 +48,8 @@ Rules for the page:
 vitrine get ID                                         # shows live_version
 vitrine edit ID --base VERSION --old '<h1>Draft</h1>' --new '<h1>Final</h1>'
 vitrine edit ID --base VERSION --edits edits.json      # [{"old_text":"...","new_text":"..."}]
-vitrine publish ./site/ --id ID --base VERSION         # dir: replaces the full file set
-vitrine publish chart.js --id ID --base VERSION --path js/chart.js   # single file: patch
+vitrine publish ./site/ --id ID --base VERSION         # dir: replaces the full file set (mode replace)
+vitrine publish chart.js --id ID --base VERSION --path js/chart.js   # single file: patch, rest kept
 ```
 
 - `edit`: each `old_text` must match exactly once, else nothing is applied (exit 1, message names the
@@ -60,9 +64,12 @@ vitrine publish chart.js --id ID --base VERSION --path js/chart.js   # single fi
 vitrine ls [--query Q] [--public]        vitrine cat ID [path] [--version V]
 vitrine pull ID ./dir [--version V]      vitrine versions ID
 vitrine rollback ID VERSION              vitrine share ID private|unlisted|public
-vitrine rm ID                            vitrine kv ls|get|set|rm ID [key] [value]
+vitrine rm ID                            vitrine kv ls|get|set|incr|rm ID [key] [value] [--scope user]
 vitrine token create NAME   (admin)      vitrine <command> --help
 ```
+
+`rollback` and `share` take an optional `--base`; without it the CLI fetches the live version and prints
+a note saying so.
 
 Exit codes: 0 ok, 1 other error, 2 usage error, 3 conflict, 4 auth (missing/bad token).
 With `--json`, errors are printed to stdout as `{"error": code, "message", "exit_code", ...}`.
@@ -77,7 +84,7 @@ H=(-H "Authorization: Bearer $VITRINE_TOKEN" -H "Content-Type: application/json"
 # create (index.html required); binary files: {"path":"img/a.png","content":"<base64>","encoding":"base64"}
 jq -n --rawfile html page.html '{title:"My page", files:[{path:"index.html", content:$html}]}' \
   | curl -sS "${H[@]}" -X POST "$VITRINE_URL/api/v1/artifacts" --data-binary @-
-# -> {"artifact":{"id":..., "live_version":...}, "version":{"id":...}, "urls":{"viewer":...}}
+# -> {"artifact":{"id":..., "live_version":...}, "version":{"id":..., "file_count":1}, "urls":{"viewer":...}}
 
 # metadata / live version
 curl -sS "${H[@]}" "$VITRINE_URL/api/v1/artifacts/$ID"
@@ -94,12 +101,17 @@ jq -n --arg b "$BASE" --rawfile html page.html \
 # read a file, history, rollback, visibility, delete
 curl -sS "${H[@]}" "$VITRINE_URL/api/v1/artifacts/$ID/files/index.html"
 curl -sS "${H[@]}" "$VITRINE_URL/api/v1/artifacts/$ID/versions"
-curl -sS "${H[@]}" -X POST "$VITRINE_URL/api/v1/artifacts/$ID/rollback" -d "{\"version\":\"$V\",\"base_version\":\"$BASE\"}"
-curl -sS "${H[@]}" -X PATCH "$VITRINE_URL/api/v1/artifacts/$ID" -d "{\"visibility\":\"unlisted\",\"base_version\":\"$BASE\"}"
+curl -sS "${H[@]}" -X POST "$VITRINE_URL/api/v1/artifacts/$ID/rollback" -d "{\"version\":\"$V\"}"   # base_version optional
+curl -sS "${H[@]}" -X PATCH "$VITRINE_URL/api/v1/artifacts/$ID" -d '{"visibility":"unlisted"}'        # base_version optional
+
+# storage (scope=shared default, or scope=user); atomic counter
+curl -sS "${H[@]}" -X PUT "$VITRINE_URL/api/v1/artifacts/$ID/kv/title" -d '{"value":"Lunch poll"}'
+curl -sS "${H[@]}" -X POST "$VITRINE_URL/api/v1/artifacts/$ID/kv/votes%2Fa" -d '{"op":"incr","delta":1}'
 curl -sS "${H[@]}" -X DELETE "$VITRINE_URL/api/v1/artifacts/$ID"
 
 # the publishing guide
 curl -sS "$VITRINE_URL/api/v1/guide"
 ```
 
-Viewer URL: `$VITRINE_URL/v/$ID`. Raw content: `$VITRINE_URL/a/$ID/live/index.html`.
+Give the user `urls.viewer` from the response; don't build URLs from `$VITRINE_URL` (the server's
+public origin can differ from the address you call).
