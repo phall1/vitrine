@@ -8,8 +8,8 @@
     "build": "bun build.ts",
     "dev": "bun build.ts --watch",
     "verify": "bun verify.ts",
-    "typecheck": "bun ../server/node_modules/.bin/tsc -p tsconfig.json --noEmit",
-    "deploy:demo": "bun build.ts && node ../server/node_modules/wrangler/bin/wrangler.js deploy --config wrangler.jsonc"
+    "typecheck": "bun --bun ../server/node_modules/.bin/tsc -p tsconfig.json --noEmit",
+    "deploy:demo": "bun build.ts && bun --bun ../server/node_modules/wrangler/bin/wrangler.js deploy --config wrangler.jsonc"
   },
   "devDependencies": {
     "@types/bun": "latest",

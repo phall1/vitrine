@@ -22,7 +22,7 @@ DEMO_PUBLISH (writes then stay in that browser's localStorage).
 
 - HTTP API: `POST /api/v1/artifacts` with `{"title","files":[{"path":"index.html","content"}]}` and
   `Authorization: Bearer vt_…`. `GET /api/v1/guide` is the agent guide.
-- CLI: `npx @phall1/vitrine login --url <server> --token vt_…`, then `npx @phall1/vitrine publish ./page.html --title "…"`.
+- CLI: `bunx @phall1/vitrine login --url <server> --token vt_…`, then `bunx @phall1/vitrine publish ./page.html --title "…"`.
 - MCP: streamable HTTP at `<server>/mcp`, bearer tokens only. Tools: guide, publish, edit,
   read_artifact, list_artifacts, rollback, set_visibility, kv_*.
 

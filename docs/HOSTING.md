@@ -25,9 +25,9 @@ VITRINE_ACCESS_TEAM_DOMAIN=yourteam.cloudflareaccess.com \
   bun run infra:cloudflare
 bun run --cwd infra token:cloudflare
 
-# portable kit (runnable on any Node 20+ machine or container)
+# portable kit (runnable on any machine or container with Bun)
 bun run --cwd infra deploy:portable
-cd dist-vitrine && npm install && node --env-file=vitrine.env serve.mjs
+cd dist-vitrine && bun install && bun --env-file=vitrine.env serve.ts
 bun run --cwd infra token:portable
 ```
 

@@ -12,7 +12,7 @@ the HTTP API, the `vitrine` CLI, or the remote MCP endpoint served by the same s
     kept alive by launchd, exposed on the tailnet with `tailscale serve`. Also managed by Alchemy
     (custom resources `LaunchdService`, `TailscaleServe`).
   - `portable` hoster: builds a self-contained kit (bundled Worker, Miniflare runner, env with bootstrap
-    token, Dockerfile, persisted state) runnable on any Node 20+ machine/container with no hosted service.
+    token, Dockerfile, persisted state) runnable on any machine/container with Bun; no hosted service.
   - A hoster is an Effect returning a flat deployment record (`infra/src/hosting.ts`); anyone can add one
     and select it via `--stage`/`VITRINE_HOSTER`. Shared dependency-free descriptors in
     `packages/shared/src/hosting.ts` let an external org stack build the same Access apps and Worker env.
@@ -23,16 +23,16 @@ the HTTP API, the `vitrine` CLI, or the remote MCP endpoint served by the same s
     `packages/web/contract.ts` (`docs/FRONTEND.md`).
 - **Artifact content is hostile.** It is agent-written HTML/JS and must never run with access to the
   app origin (tokens, API, UI).
-- Infra in Alchemy everywhere. TypeScript, Bun for tooling, pnpm workspace optional (keep it simple).
+- Infra in Alchemy everywhere. TypeScript, Bun for tooling and runtime (no Node), Bun workspaces (keep it simple).
 
 ## Repo layout
 ```
 packages/server   Hono Worker: API, static front-end serving, content serving, remote MCP (/mcp)
 packages/web      Landing page + /app single-page front end (vanilla TS/CSS, static build, demo worker)
-packages/cli      `vitrine` CLI (Bun/Node, zero deps beyond fetch), thin over the API
+packages/cli      `vitrine` CLI (Bun, zero deps beyond fetch), thin over the API
 packages/shared   types + API client + dependency-free hosting descriptors (src/hosting.ts)
 infra/            alchemy.run.ts: hoster registry (`local`, `cloudflare`, `portable`); src/hosters/;
-                  custom resources; runtime/serve.mjs Miniflare runner
+                  custom resources; runtime/serve.ts Miniflare runner
 docs/             GUIDE.md (rules agents read before publishing), API.md, HOSTING.md, FRONTEND.md
 skills/vitrine/SKILL.md   drop-in skill for shell-only harnesses
 evals/            eval harness: agents build artifacts via vitrine only; Playwright render check

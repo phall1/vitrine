@@ -7,8 +7,8 @@
   "scripts": {
     "gen": "bun scripts/gen.ts",
     "dev": "bun scripts/dev.ts",
-    "typecheck": "bun scripts/gen.ts && tsc --noEmit",
-    "test": "bun scripts/gen.ts && tsc --noEmit && bun test"
+    "typecheck": "bun scripts/gen.ts && bun --bun tsc --noEmit",
+    "test": "bun scripts/gen.ts && bun --bun tsc --noEmit && bun test"
   },
   "dependencies": {
     "hono": "^5.0.3",
@@ -18,6 +18,7 @@
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261217.1",
     "@types/bun": "latest",
+    "miniflare": "^5.20261216.0",
     "playwright": "^1.66.1",
     "typescript": "^5.9.3",
     "wrangler": "^4.176.0"

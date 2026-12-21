@@ -2,8 +2,7 @@
 // by launchd and exposed tailnet-only through `tailscale serve`. State persists
 // in ~/.local/share/vitrine. Tailscale identity is trusted because the runner
 // binds loopback only.
-import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, realpathSync } from "node:fs";
+import { chmodSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import * as Output from "alchemy/Output";
@@ -23,19 +22,13 @@ const privateDir = (dir: string) => {
   return dir;
 };
 
-const nodeBinary = (): string => {
-  if (process.env.VITRINE_NODE) return process.env.VITRINE_NODE;
-  const viaMise = spawnSync("mise", ["which", "node"], { encoding: "utf8" });
-  if (viaMise.status === 0 && viaMise.stdout.trim()) return viaMise.stdout.trim();
-  const viaWhich = spawnSync("/usr/bin/which", ["node"], { encoding: "utf8" });
-  if (viaWhich.status === 0 && viaWhich.stdout.trim()) return realpathSync(viaWhich.stdout.trim());
-  throw new Error("node not found; set VITRINE_NODE to an absolute node binary");
-};
+/** The deploy itself runs under Bun (`bun --bun alchemy`), so the job uses that same binary. */
+const bunBinary = (): string => process.env.VITRINE_BUN || process.execPath;
 
 export const localHoster = defineHoster({
   name: "local",
   description: "Run the Worker on this Mac under launchd (Miniflare state), tailnet-only via tailscale serve.",
-  env: ["VITRINE_LOCAL_PORT", "VITRINE_TAILNET_PORT", "VITRINE_TAILNET_HOST", "VITRINE_DATA_DIR", "VITRINE_NODE"],
+  env: ["VITRINE_LOCAL_PORT", "VITRINE_TAILNET_PORT", "VITRINE_TAILNET_HOST", "VITRINE_DATA_DIR", "VITRINE_BUN"],
   deploy: (input: HostInput) =>
     Effect.gen(function* () {
       const port = Number(process.env.VITRINE_LOCAL_PORT ?? 8790);
@@ -59,7 +52,7 @@ export const localHoster = defineHoster({
 
       const service = yield* LaunchdService("Server", {
         label: LABEL,
-        programArguments: [nodeBinary(), join(runtimeDir, "serve.mjs")],
+        programArguments: [bunBinary(), join(runtimeDir, "serve.ts")],
         workingDirectory: input.infraDir,
         environment: {
           PATH: "/usr/bin:/bin:/usr/sbin:/sbin",

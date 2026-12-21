@@ -69,7 +69,7 @@ export const portableHoster = defineHoster({
 
       const kit = yield* SelfHostKit("Kit", {
         dir: bundleDir,
-        runnerSource: join(input.infraDir, "runtime/serve.mjs"),
+        runnerSource: join(input.infraDir, "runtime/serve.ts"),
         miniflareVersion: miniflareVersion(),
         compatibility: { date: input.compatibility.date, flags: input.compatibility.flags },
         port,
@@ -90,7 +90,7 @@ export const portableHoster = defineHoster({
         envFile: kit.envFile,
         readme: kit.readme,
         dockerfile: kit.dockerfile,
-        run: Output.interpolate`cd ${kit.dir} && npm install && node --env-file=vitrine.env serve.mjs`,
+        run: Output.interpolate`cd ${kit.dir} && bun install && bun --env-file=vitrine.env serve.ts`,
         tokenHint: Output.interpolate`bun run --cwd infra token:portable   # or read WORKER_VAR_BOOTSTRAP_TOKEN from ${kit.envFile}`,
         note: "dist-vitrine/ contains a bootstrap secret (vitrine.env, 0600): never commit it; back up its ./state directory.",
       };

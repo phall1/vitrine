@@ -2,8 +2,8 @@
  * SelfHostKit — writes the host-agnostic part of a portable vitrine deployment
  * kit: the Miniflare runner, package manifest, env file, Dockerfile and README
  * around an already-bundled Worker (`WorkerBundle`). The directory is plain
- * files: run it with `node --env-file=vitrine.env serve.mjs`, bake it into a
- * container, or lift it onto any VM / platform with Node 20+.
+ * files: run it with `bun --env-file=vitrine.env serve.ts`, bake it into a
+ * container, or lift it onto any VM / platform with Bun.
  */
 import { chmodSync, copyFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -16,7 +16,7 @@ import { CommandError } from "./exec.ts";
 export interface SelfHostKitProps {
   /** Directory to write the kit into (also contains `worker/` from WorkerBundle). */
   dir: string;
-  /** Absolute path to the shared runner (`infra/runtime/serve.mjs`). */
+  /** Absolute path to the shared runner (`infra/runtime/serve.ts`). */
   runnerSource: string;
   /** Miniflare version to pin in the kit's package.json. */
   miniflareVersion: string;
@@ -70,14 +70,14 @@ const renderReadme = (props: SelfHostKitProps): string => `# vitrine (portable s
 
 This directory is a complete vitrine server: the bundled Worker, the Miniflare
 (workerd) runner, persisted local D1/R2 state, and a bootstrap admin token. It
-runs on any machine with Node 20+ — a laptop, a VM, a container — with no
+runs on any machine with Bun — a laptop, a VM, a container — with no
 Cloudflare account or other hosted service required.
 
 ## Run directly
 
 \`\`\`sh
-npm install
-node --env-file=vitrine.env serve.mjs
+bun install
+bun --env-file=vitrine.env serve.ts
 \`\`\`
 
 Then open ${props.appOrigin} (set \`VITRINE_HOST=127.0.0.1\` behind a reverse
@@ -109,25 +109,25 @@ authenticating proxy in front and set \`WORKER_VAR_TRUST_IDENTITY_HEADER=X-Auth-
 
 - HTTP API: <app origin>/api/v1
 - MCP: <app origin>/mcp with \`Authorization: Bearer vt_...\`
-- CLI: \`npx @phall1/vitrine login --url <app origin> --token vt_...\`
+- CLI: \`bunx @phall1/vitrine login --url <app origin> --token vt_...\`
 `;
 
-const renderDockerfile = (): string => `FROM node:26-bookworm-slim
+const renderDockerfile = (): string => `FROM oven/bun:1-slim
 WORKDIR /app
 COPY package.json ./
-RUN npm install --omit=dev
+RUN bun install --production
 COPY . .
 ENV NODE_ENV=production VITRINE_HOST=0.0.0.0
 EXPOSE 8790
 VOLUME /app/state
-CMD ["node", "--env-file=vitrine.env", "serve.mjs"]
+CMD ["bun", "--env-file=vitrine.env", "serve.ts"]
 `;
 
 const writeKit = (props: SelfHostKitProps) =>
   Effect.try({
     try: () => {
       mkdirSync(props.dir, { recursive: true });
-      const runner = join(props.dir, "serve.mjs");
+      const runner = join(props.dir, "serve.ts");
       copyFileSync(props.runnerSource, runner);
       chmodSync(runner, 0o755);
       const envFile = join(props.dir, "vitrine.env");
@@ -146,7 +146,7 @@ const writeKit = (props: SelfHostKitProps) =>
             private: true,
             type: "module",
             description: "Portable self-host kit for vitrine (Worker bundle + Miniflare runner).",
-            scripts: { start: "node --env-file=vitrine.env serve.mjs" },
+            scripts: { start: "bun --env-file=vitrine.env serve.ts" },
             dependencies: { miniflare: props.miniflareVersion },
           },
           null,

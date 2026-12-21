@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+#!/usr/bin/env bun
 // Runs the bundled vitrine Worker under Miniflare (workerd) with persisted local
 // D1/R2 state. Shared by the `local` (launchd + tailscale serve) hoster and the
 // portable self-host kit (bare process / container). The Worker applies its own
@@ -14,17 +14,16 @@
 //   VITRINE_R2_BINDING      R2 binding name (default BLOBS)
 //   WORKER_VAR_<NAME>       becomes env.<NAME> in the Worker
 import { dirname, isAbsolute, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import { convertV4MiniflareOptions, Log, LogLevel, Miniflare } from "miniflare";
 
-const here = dirname(fileURLToPath(import.meta.url));
-const env = process.env;
-const required = (k) => {
+const here = import.meta.dir;
+const env = Bun.env;
+const required = (k: string): string => {
   const v = env[k];
   if (!v) throw new Error(`missing ${k}`);
   return v;
 };
-const resolveFromHere = (p) => (isAbsolute(p) ? p : resolve(here, p));
+const resolveFromHere = (p: string) => (isAbsolute(p) ? p : resolve(here, p));
 
 // Trust boundary: the Worker honors Tailscale-User-Login only for Host = APP_ORIGIN's host (what
 // `tailscale serve` forwards) and rejects foreign Hosts (DNS rebinding), so browsers cannot forge an

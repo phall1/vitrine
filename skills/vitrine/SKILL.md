@@ -19,7 +19,7 @@ export VITRINE_URL=https://vitrine.example.ts.net VITRINE_TOKEN=vt_...
 vitrine login --url https://vitrine.example.ts.net --token vt_...
 ```
 
-If `vitrine` is not installed: `npx -y @phall1/vitrine --help` (or `bunx @phall1/vitrine`), or use curl
+If `vitrine` is not installed: `bunx @phall1/vitrine --help`, or use curl
 (below). Read the server's rules once before your first publish: `vitrine guide`.
 
 ## Publish

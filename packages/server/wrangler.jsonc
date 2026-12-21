@@ -1,4 +1,4 @@
-// Local development config (`bun run dev`). Deployments are managed by Alchemy in infra/,
+// Local development config, read by `bun run dev` (scripts/worker.ts). Deployments are managed by Alchemy in infra/,
 // which points at src/index.ts and migrations/ with the same bindings.
 {
   "$schema": "node_modules/wrangler/config-schema.json",

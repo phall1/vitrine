@@ -1,4 +1,4 @@
-// End-to-end: real workerd via wrangler dev, real HTTP, real MCP client.
+// End-to-end: real workerd via Miniflare (scripts/worker.ts), real HTTP, real MCP client.
 // create → edit → conflict → rollback → visibility → KV → isolation headers → MCP.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";

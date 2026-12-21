@@ -46,7 +46,7 @@ of `.wasm` and other assets (and `blob:` is allowed for framing).
 # build your tree (e.g. Rune/WASM) into ./my-frontend with index.html + app/index.html
 bun run --cwd packages/web verify ./my-frontend     # validate the contract
 VITRINE_WEB_DIST=/abs/path/to/my-frontend bun run --cwd packages/server gen
-# then deploy as usual: bun run infra:local / infra:cloudflare / deploy:portable, or wrangler dev
+# then deploy as usual: bun run infra:local / infra:cloudflare / deploy:portable, or `bun run dev` in packages/server
 ```
 
 `VITRINE_WEB_DIST` only affects embedding; the default `bun run --cwd packages/server gen` rebuilds

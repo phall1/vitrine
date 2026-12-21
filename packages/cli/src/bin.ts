@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+#!/usr/bin/env bun
 import { nodeIO, run } from "./cli";
 
 run(process.argv.slice(2), nodeIO()).then(

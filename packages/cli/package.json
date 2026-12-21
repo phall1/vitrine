@@ -7,9 +7,9 @@
   "repository": { "type": "git", "url": "git+https://github.com/phall1/vitrine.git", "directory": "packages/cli" },
   "bin": { "vitrine": "dist/vitrine.js" },
   "files": ["dist"],
-  "engines": { "node": ">=20" },
+  "engines": { "bun": ">=1.2" },
   "scripts": {
-    "build": "bun build src/bin.ts --target node --outfile dist/vitrine.js && chmod +x dist/vitrine.js",
+    "build": "bun build src/bin.ts --target bun --outfile dist/vitrine.js && chmod +x dist/vitrine.js",
     "dev": "bun src/bin.ts",
     "test": "bun test",
     "prepublishOnly": "bun run build"

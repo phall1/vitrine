@@ -7,7 +7,7 @@ immutable versions and gives back a link you can share. Any harness can drive it
 Host-agnostic by design: one server, a small composable **hoster** contract. The repo ships three hosters —
 **Cloudflare** (Worker + D1 + R2 + Access), **local Mac** (same Worker under workerd, launchd, tailnet via
 `tailscale serve`), and a **portable self-host kit** (bundled Worker + Miniflare + Dockerfile, runs on any
-Node 20+ machine or container) — all managed with [Alchemy](https://alchemy.run). Add your own hoster,
+machine or container with Bun) — all managed with [Alchemy](https://alchemy.run). Add your own hoster,
 swap the login federation (Access, Tailscale, any authenticating proxy header), or swap the front end for a
 Rune/WASM build. See [docs/HOSTING.md](docs/HOSTING.md) and [docs/FRONTEND.md](docs/FRONTEND.md).
 
@@ -27,7 +27,7 @@ All three interfaces share one guide: `GET /api/v1/guide`, the MCP `guide` tool,
 
 **CLI**
 ```sh
-npx @phall1/vitrine login --url https://your-host --token vt_...
+bunx @phall1/vitrine login --url https://your-host --token vt_...
 vitrine publish ./page.html --title "Q3 plan"          # → viewer URL
 vitrine edit <id> --base <version> --old "Draft" --new "Final"
 vitrine share <id> unlisted
@@ -60,7 +60,7 @@ On the tailnet, people are identified by Tailscale (`Tailscale-User-Login`), so 
 
 ```sh
 bun run infra:portable                      # writes dist-vitrine/ (Worker bundle, runner, env, Dockerfile)
-cd dist-vitrine && npm install && node --env-file=vitrine.env serve.mjs
+cd dist-vitrine && bun install && bun --env-file=vitrine.env serve.ts
 bun run --cwd infra token:portable          # prints the vt_... bootstrap admin token
 ```
 
@@ -112,7 +112,7 @@ served as bytes. `bun run --cwd packages/web verify [dir]` validates a tree. Ful
 ## Develop
 
 ```sh
-cd packages/server && bun run dev    # wrangler dev, prints a bootstrap token
+cd packages/server && bun run dev    # Miniflare under Bun, live reload, prints a bootstrap token
 bun run --cwd packages/server test   # unit + e2e against real workerd
 bun run --cwd packages/cli test
 bun run --cwd packages/shared test
