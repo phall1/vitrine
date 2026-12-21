@@ -1,0 +1,408 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Vitrine, in vitrine</title>
+<style>
+  :root{
+    --paper:#f1ece1; --paper-2:#e8e1d2; --card:rgba(255,255,255,.44); --ink:#1c1a16; --ink-soft:#3a372f;
+    --muted:#6d6558; --rule:#d3c9b6; --rule-strong:#b9ad96; --accent:#9b3317; --accent-ink:#fff8f2;
+    --brass:#a3803f; --brass-2:#c6a15a; --green:#4c6a3a;
+    --serif:"Iowan Old Style","Palatino Linotype",Palatino,"Book Antiqua",Georgia,serif;
+    --sans:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+    --mono:ui-monospace,"SF Mono","JetBrains Mono",Menlo,Consolas,monospace;
+    color-scheme:light dark;
+  }
+  @media (prefers-color-scheme:dark){
+    :root{
+      --paper:#13120f; --paper-2:#1b1a16; --card:rgba(255,255,255,.035); --ink:#ebe4d4; --ink-soft:#d3cab6;
+      --muted:#9a917f; --rule:#2f2b23; --rule-strong:#4a4437; --accent:#e2774c; --accent-ink:#1a0e08;
+      --brass:#c6a15a; --brass-2:#d8b56e; --green:#8fae7a;
+    }
+  }
+  *,*::before,*::after{box-sizing:border-box}
+  html{-webkit-text-size-adjust:100%}
+  body{
+    margin:0; min-height:100%; color:var(--ink); font:14.5px/1.55 var(--sans);
+    background:
+      radial-gradient(1100px 520px at 88% -12%,color-mix(in srgb,var(--brass) 15%,transparent),transparent 62%),
+      radial-gradient(900px 500px at -12% 34%,color-mix(in srgb,var(--accent) 7%,transparent),transparent 60%),
+      var(--paper);
+    -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility; overflow-x:clip;
+  }
+  ::selection{background:var(--accent); color:var(--accent-ink)}
+  a{color:inherit}
+  .wrap{max-width:1060px; margin:0 auto; padding:clamp(16px,3.4vw,34px) clamp(16px,3.6vw,34px) clamp(26px,4vw,44px)}
+
+  /* ---- plates + rules ---- */
+  .plate{display:flex; align-items:center; justify-content:space-between; gap:14px; flex-wrap:wrap;
+    padding-bottom:12px; border-bottom:1px solid var(--rule)}
+  .mark{display:flex; align-items:center; gap:10px; font:500 13px/1 var(--serif); letter-spacing:.01em}
+  .mark .case{width:19px; height:15px; border:1.5px solid var(--ink); border-radius:2px; position:relative; flex:0 0 auto}
+  .mark .case::after{content:""; position:absolute; left:2px; right:2px; top:3px; height:1.5px; background:var(--brass)}
+  .mark .case::before{content:""; position:absolute; inset:5px 3px 2px; border:1px solid var(--rule-strong); border-radius:1px}
+  .plate-right{display:flex; align-items:center; gap:10px; flex-wrap:wrap}
+  .stamp{font:10px/1 var(--mono); letter-spacing:.14em; text-transform:uppercase; color:var(--accent);
+    border:1px solid color-mix(in srgb,var(--accent) 45%,transparent); border-radius:999px; padding:5px 9px 4px}
+  .caps{font:10.5px/1 var(--mono); letter-spacing:.15em; text-transform:uppercase; color:var(--muted)}
+
+  /* ---- hero ---- */
+  .hero{padding:clamp(20px,3.2vw,34px) 0 clamp(16px,2.4vw,24px)}
+  .hero .caps{margin:0 0 12px; display:flex; align-items:center; gap:9px}
+  .hero .caps i{width:6px; height:6px; border-radius:50%; background:var(--accent); box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 18%,transparent)}
+  h1{margin:0; font:400 clamp(34px,6.4vw,62px)/.96 var(--serif); letter-spacing:-.022em}
+  h1 em{font-style:italic; color:var(--accent)}
+  .lede{margin:14px 0 0; max-width:62ch; font-size:clamp(14px,1.5vw,16.5px); line-height:1.6; color:var(--ink-soft)}
+  .lede b{font-weight:600; color:var(--ink)}
+  .facts{display:flex; flex-wrap:wrap; gap:8px; margin:18px 0 0; padding:0; list-style:none}
+  .facts li{font:10.5px/1 var(--mono); letter-spacing:.1em; text-transform:uppercase; color:var(--muted);
+    border:1px solid var(--rule); border-radius:999px; padding:7px 11px; background:var(--card)}
+  .facts li b{color:var(--ink); font-weight:500; letter-spacing:.06em}
+
+  /* ---- sections ---- */
+  section{margin-top:clamp(22px,3.4vw,34px); padding-top:clamp(14px,2.2vw,20px); border-top:1px solid var(--rule)}
+  .head{display:flex; align-items:baseline; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-bottom:14px}
+  .head h2{margin:0; font:400 clamp(17px,2.2vw,22px)/1.15 var(--serif); letter-spacing:-.01em}
+  .head .caps{white-space:nowrap}
+
+  /* ---- pipeline ---- */
+  .rail{display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px}
+  .node{
+    appearance:none; text-align:left; cursor:pointer; font:inherit; color:inherit;
+    background:var(--card); border:1px solid var(--rule); border-radius:11px; padding:11px 12px 12px;
+    display:flex; flex-direction:column; gap:5px; min-width:0;
+    transition:border-color .16s ease, background-color .16s ease, transform .16s ease;
+  }
+  .node:hover{border-color:var(--rule-strong); transform:translateY(-1px)}
+  .node .n{font:10px/1 var(--mono); letter-spacing:.16em; color:var(--brass)}
+  .node .t{font:500 13.5px/1.2 var(--sans); letter-spacing:-.005em}
+  .node .d{font:11px/1.4 var(--mono); color:var(--muted); letter-spacing:.01em}
+  .node[aria-selected="true"]{border-color:var(--ink); background:color-mix(in srgb,var(--brass) 12%,var(--card))}
+  .node[aria-selected="true"] .n{color:var(--accent)}
+  .node:focus-visible{outline:2px solid var(--accent); outline-offset:2px}
+
+  .detail{margin-top:10px; border:1px solid var(--rule); border-radius:11px; background:var(--card); overflow:hidden}
+  .detail-top{display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;
+    padding:9px 12px; border-bottom:1px solid var(--rule)}
+  .detail-top .name{font:10.5px/1 var(--mono); letter-spacing:.14em; text-transform:uppercase; color:var(--ink)}
+  .detail-top .meta{font:10px/1 var(--mono); letter-spacing:.1em; color:var(--muted)}
+  .detail-body{display:grid; grid-template-columns:minmax(0,1.05fr) minmax(0,1fr); gap:0}
+  .detail-copy{padding:12px; font-size:12.8px; line-height:1.55; color:var(--ink-soft); border-right:1px solid var(--rule)}
+  .detail-copy b{color:var(--ink); font-weight:600}
+  pre{margin:0; padding:12px; overflow:auto; font:11.5px/1.55 var(--mono); color:var(--ink-soft);
+    background:color-mix(in srgb,var(--ink) 4%,transparent); white-space:pre; tab-size:2}
+  pre .k{color:var(--accent)}
+  pre .s{color:var(--green)}
+  pre .c{color:var(--muted)}
+
+  /* ---- specimen ---- */
+  .spec{display:grid; grid-template-columns:minmax(0,1.15fr) minmax(0,1fr); gap:clamp(12px,2vw,20px)}
+  .swatches{display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px}
+  .sw{border:1px solid var(--rule); border-radius:10px; overflow:hidden; background:var(--card); min-width:0}
+  .sw .chip{height:40px; border-bottom:1px solid var(--rule); box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ink) 8%,transparent)}
+  .sw .lab{padding:7px 9px 8px; display:flex; flex-direction:column; gap:2px}
+  .sw .lab .nm{font:9.5px/1 var(--mono); letter-spacing:.14em; text-transform:uppercase; color:var(--muted)}
+  .sw .lab .hx{font:11px/1.2 var(--mono); color:var(--ink)}
+  .type{display:flex; flex-direction:column; gap:9px}
+  .type .row{display:flex; align-items:baseline; justify-content:space-between; gap:12px; padding-bottom:8px; border-bottom:1px solid var(--rule)}
+  .type .row:last-child{border-bottom:0; padding-bottom:0}
+  .type .sample{font-size:clamp(15px,1.9vw,19px); line-height:1.15; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+  .type .sample.serif{font-family:var(--serif); font-style:italic}
+  .type .sample.mono{font-family:var(--mono); font-size:12px; letter-spacing:.02em}
+  .type .tag{font:9.5px/1 var(--mono); letter-spacing:.12em; text-transform:uppercase; color:var(--muted); white-space:nowrap}
+
+  /* ---- isolation ---- */
+  .grid2{display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px}
+  .card{border:1px solid var(--rule); border-radius:11px; background:var(--card); padding:12px}
+  .card h3{margin:0 0 5px; font:500 12.5px/1.25 var(--sans); letter-spacing:-.004em}
+  .card p{margin:0; font-size:12.2px; line-height:1.5; color:var(--muted)}
+  .card code{font:11.2px var(--mono); color:var(--ink-soft); background:color-mix(in srgb,var(--ink) 6%,transparent);
+    border-radius:4px; padding:1px 4px; overflow-wrap:anywhere}
+  .probe{margin-top:8px; border:1px solid var(--rule); border-radius:11px; background:var(--card); overflow:hidden}
+  .probe-top{display:flex; align-items:center; gap:8px; padding:9px 12px; border-bottom:1px solid var(--rule)}
+  .probe-top .live{width:6px; height:6px; border-radius:50%; background:var(--green); box-shadow:0 0 0 3px color-mix(in srgb,var(--green) 20%,transparent)}
+  .probe-top .caps{color:var(--ink)}
+  .probe-rows{display:grid; grid-template-columns:repeat(3,minmax(0,1fr))}
+  .probe-row{padding:10px 12px; border-right:1px solid var(--rule); min-width:0}
+  .probe-row:last-child{border-right:0}
+  .probe-row .k{font:9.5px/1 var(--mono); letter-spacing:.13em; text-transform:uppercase; color:var(--muted); margin-bottom:5px}
+  .probe-row .v{font:12px/1.3 var(--mono); color:var(--ink); overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+  .probe-row .v.blocked{color:var(--accent)}
+
+  /* ---- numbers + footer ---- */
+  .nums{display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:1px; background:var(--rule);
+    border:1px solid var(--rule); border-radius:11px; overflow:hidden}
+  .num{background:var(--paper); padding:11px 12px; min-width:0}
+  .num .k{font:9.5px/1 var(--mono); letter-spacing:.14em; text-transform:uppercase; color:var(--muted); margin-bottom:5px}
+  .num .v{font:400 clamp(16px,2.4vw,22px)/1 var(--serif); letter-spacing:-.01em; white-space:nowrap}
+  .num .v small{font-size:.62em; color:var(--muted); letter-spacing:0; margin-left:3px}
+  footer{margin-top:clamp(20px,3vw,30px); padding-top:12px; border-top:1px solid var(--rule);
+    display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap}
+  footer .caps{letter-spacing:.1em}
+  footer a{color:var(--accent); text-decoration:none; border-bottom:1px solid color-mix(in srgb,var(--accent) 40%,transparent)}
+  footer a:hover{border-bottom-color:var(--accent)}
+
+  @media (max-width:760px){
+    .rail{grid-template-columns:repeat(2,minmax(0,1fr))}
+    .detail-body{grid-template-columns:1fr}
+    .detail-copy{border-right:0; border-bottom:1px solid var(--rule)}
+    .spec{grid-template-columns:1fr}
+    .grid2{grid-template-columns:1fr}
+    .nums{grid-template-columns:repeat(2,minmax(0,1fr))}
+    .probe-rows{grid-template-columns:1fr}
+    .probe-row{border-right:0; border-bottom:1px solid var(--rule)}
+    .probe-row:last-child{border-bottom:0}
+  }
+  @media (prefers-reduced-motion:reduce){
+    *{animation:none!important; transition:none!important}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <div class="plate">
+    <div class="mark"><span class="case" aria-hidden="true"></span>vitrine</div>
+    <div class="plate-right">
+      <span class="caps">Nº 0001 · self-portrait</span>
+      <span class="stamp">published into itself</span>
+    </div>
+  </div>
+
+  <div class="hero">
+    <p class="caps"><i aria-hidden="true"></i>artifact · a display case for things agents make</p>
+    <h1>Vitrine, <em>in vitrine.</em></h1>
+    <p class="lede">This page is not a screenshot of the product. It is the product: an immutable version of
+      self-contained HTML, stored as content-addressed blobs, handed to a viewer that wraps it in
+      <b>a sandboxed frame</b> — the same cage every artifact gets. What you are reading is the thing doing the reading.</p>
+    <ul class="facts">
+      <li><b>1</b> file</li>
+      <li><b>0</b> dependencies</li>
+      <li><b>0</b> bytes of JavaScript from anyone else</li>
+      <li>immutable once published</li>
+    </ul>
+  </div>
+
+  <section aria-labelledby="pipe-h">
+    <div class="head">
+      <h2 id="pipe-h">The pipeline</h2>
+      <span class="caps">four hops, no magic</span>
+    </div>
+    <div class="rail" role="tablist" aria-label="Pipeline stages">
+      <button class="node" role="tab" aria-selected="true" data-step="0">
+        <span class="n">01</span><span class="t">Agent writes</span><span class="d">index.html</span>
+      </button>
+      <button class="node" role="tab" aria-selected="false" data-step="1">
+        <span class="n">02</span><span class="t">API stores</span><span class="d">D1 + R2</span>
+      </button>
+      <button class="node" role="tab" aria-selected="false" data-step="2">
+        <span class="n">03</span><span class="t">Viewer resolves</span><span class="d">/viewer</span>
+      </button>
+      <button class="node" role="tab" aria-selected="false" data-step="3">
+        <span class="n">04</span><span class="t">Frame renders</span><span class="d">sandbox</span>
+      </button>
+    </div>
+
+    <div class="detail">
+      <div class="detail-top">
+        <span class="name" id="d-name">01 · agent writes</span>
+        <span class="meta" id="d-meta">POST /api/v1/artifacts</span>
+      </div>
+      <div class="detail-body">
+        <div class="detail-copy" id="d-copy">Any harness can publish: the <b>CLI</b>, the <b>MCP</b> endpoint,
+          or a plain HTTP call with a bearer token. The body carries files as text or base64 — no zip, no build
+          step, no server-side template. Whatever the agent wrote is exactly what gets stored.</div>
+        <pre id="d-code"><span class="c">// thin clients over one API</span>
+POST <span class="s">/api/v1/artifacts</span>
+{
+  <span class="k">"title"</span>: <span class="s">"Vitrine, in vitrine"</span>,
+  <span class="k">"files"</span>: [{ <span class="k">"path"</span>: <span class="s">"index.html"</span>, … }]
+}</pre>
+      </div>
+    </div>
+  </section>
+
+  <section aria-labelledby="spec-h">
+    <div class="head">
+      <h2 id="spec-h">The specimen sheet</h2>
+      <span class="caps">tokens read from this page</span>
+    </div>
+    <div class="spec">
+      <div class="swatches" id="swatches" aria-label="Design tokens"></div>
+      <div class="type">
+        <div class="row"><span class="sample serif">Display is a serif</span><span class="tag">Iowan / Palatino</span></div>
+        <div class="row"><span class="sample">Interface is a neutral sans</span><span class="tag">Inter / system</span></div>
+        <div class="row"><span class="sample mono">labels, ids, versions — mono</span><span class="tag">SF Mono / ui-mono</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section aria-labelledby="iso-h">
+    <div class="head">
+      <h2 id="iso-h">Hostile by default</h2>
+      <span class="caps">content never touches the app origin</span>
+    </div>
+    <div class="grid2">
+      <div class="card">
+        <h3>Opaque origin</h3>
+        <p>The frame runs under <code>sandbox="allow-scripts allow-forms allow-popups allow-modals allow-downloads"</code>
+          — never <code>allow-same-origin</code>. Direct navigation to the content URL gets the same cage from a
+          <code>CSP: sandbox</code> header.</p>
+      </div>
+      <div class="card">
+        <h3>No ambient authority</h3>
+        <p>Content responses carry no cookies, <code>X-Content-Type-Options: nosniff</code> and
+          <code>Referrer-Policy: no-referrer</code>. There is no path from an artifact to the API, the session, or the UI.</p>
+      </div>
+      <div class="card">
+        <h3>A narrow bridge</h3>
+        <p>Pages that need state call <code>window.vitrine.storage</code> — get, set, list, delete, incr. The parent
+          performs the call, scoped to this artifact, and only answers messages carrying a per-load nonce.</p>
+      </div>
+      <div class="card">
+        <h3>Immutable versions</h3>
+        <p>Files are stored content-addressed at <code>blobs/&lt;sha256&gt;</code>. Publishing with a stale
+          <code>base_version</code> returns <code>409 conflict</code> instead of quietly clobbering someone else's work.</p>
+      </div>
+    </div>
+
+    <div class="probe">
+      <div class="probe-top"><span class="live" aria-hidden="true"></span><span class="caps">live, from inside this frame</span></div>
+      <div class="probe-rows">
+        <div class="probe-row"><div class="k">window.origin</div><div class="v" id="p-origin">…</div></div>
+        <div class="probe-row"><div class="k">document.cookie</div><div class="v" id="p-cookie">…</div></div>
+        <div class="probe-row"><div class="k">localStorage</div><div class="v" id="p-storage">…</div></div>
+      </div>
+    </div>
+  </section>
+
+  <section aria-labelledby="num-h">
+    <div class="head">
+      <h2 id="num-h">The numbers</h2>
+      <span class="caps">from the spec</span>
+    </div>
+    <div class="nums">
+      <div class="num"><div class="k">per file</div><div class="v">32<small>MiB</small></div></div>
+      <div class="num"><div class="k">per version</div><div class="v">64<small>MiB</small></div></div>
+      <div class="num"><div class="k">files</div><div class="v">256<small>max</small></div></div>
+      <div class="num"><div class="k">targets</div><div class="v">2<small>CF · Mac</small></div></div>
+    </div>
+  </section>
+
+  <footer>
+    <span class="caps">Nº 0001 · <span id="f-ver">live</span> · MIT</span>
+    <span class="caps">made of <a href="/app/" target="_blank" rel="noopener">the same app</a> that shows it</span>
+  </footer>
+
+</div>
+
+<script>
+  // ---- pipeline stepper ----
+  var steps = [
+    {
+      name: "01 · agent writes",
+      meta: "POST /api/v1/artifacts",
+      copy: "Any harness can publish: the <b>CLI</b>, the <b>MCP</b> endpoint, or a plain HTTP call with a bearer token. The body carries files as text or base64 — no zip, no build step, no server-side template. Whatever the agent wrote is exactly what gets stored.",
+      code: '<span class="c">// thin clients over one API</span>\nPOST <span class="s">/api/v1/artifacts</span>\n{\n  <span class="k">"title"</span>: <span class="s">"Vitrine, in vitrine"</span>,\n  <span class="k">"files"</span>: [{ <span class="k">"path"</span>: <span class="s">"index.html"</span>, … }]\n}'
+    },
+    {
+      name: "02 · api stores",
+      meta: "D1 metadata · R2 blobs",
+      copy: "Metadata lands in <b>D1</b>: artifact, version, visibility, owner. File bodies are hashed and written to <b>R2</b> under <code>blobs/&lt;sha256&gt;</code>. The same code runs against a Cloudflare Worker or a local workerd on a Mac — storage is reached only through bindings.",
+      code: '<span class="c">// one immutable version</span>\nversion <span class="s">v_01JQ…</span>\n  files:\n    index.html\n      sha256 <span class="k">9f2c…a41e</span>\n      size   <span class="k">18422</span>\n  parent <span class="s">v_01JP…</span>'
+    },
+    {
+      name: "03 · viewer resolves",
+      meta: "GET /api/v1/artifacts/:id/viewer",
+      copy: "The shell asks the server for a bootstrap, not for HTML: <b>src</b>, <b>sandbox</b>, the version list, and <b>vn</b> — a nonce minted per load and bound to this artifact and version. Private artifacts get a short-lived signed content URL here.",
+      code: '{\n  <span class="k">"src"</span>: <span class="s">"/a/&lt;id&gt;/&lt;version&gt;/index.html"</span>,\n  <span class="k">"sandbox"</span>: <span class="s">"allow-scripts allow-forms …"</span>,\n  <span class="k">"version"</span>: { <span class="k">"id"</span>: <span class="s">"v_01JQ…"</span> },\n  <span class="k">"vn"</span>: <span class="s">"r4nd0m.1770000000.9c1f…"</span>\n}'
+    },
+    {
+      name: "04 · frame renders",
+      meta: "iframe sandbox + CSP sandbox",
+      copy: "The page you are reading loads in an iframe with <b>no same-origin</b>. Scripts run, forms work, popups open — and <code>document.cookie</code>, <code>localStorage</code> and the app session stay out of reach. The cage is the product.",
+      code: '<span class="c">&lt;!-- exactly what holds this page --&gt;</span>\n&lt;iframe sandbox=<span class="s">"allow-scripts allow-forms</span>\n  <span class="s">allow-popups allow-modals allow-downloads"</span>&gt;\n\n<span class="c">// and on the content response</span>\nContent-Security-Policy: <span class="s">sandbox allow-scripts …</span>'
+    }
+  ];
+
+  var nodes = [].slice.call(document.querySelectorAll(".node"));
+  var dName = document.getElementById("d-name");
+  var dMeta = document.getElementById("d-meta");
+  var dCopy = document.getElementById("d-copy");
+  var dCode = document.getElementById("d-code");
+  var current = 0, timer = null, userTook = false;
+
+  function show(i){
+    current = i;
+    var s = steps[i];
+    nodes.forEach(function(n, j){ n.setAttribute("aria-selected", String(j === i)); });
+    dName.textContent = s.name;
+    dMeta.textContent = s.meta;
+    dCopy.innerHTML = s.copy;
+    dCode.innerHTML = s.code;
+  }
+  function advance(){ if (!userTook) show((current + 1) % steps.length); }
+
+  nodes.forEach(function(n, i){
+    n.addEventListener("click", function(){ userTook = true; show(i); });
+    n.addEventListener("keydown", function(e){
+      var next = { ArrowRight: (i + 1) % steps.length, ArrowLeft: (i - 1 + steps.length) % steps.length, Home: 0, End: steps.length - 1 }[e.key];
+      if (next === undefined) return;
+      e.preventDefault(); userTook = true; show(next); nodes[next].focus();
+    });
+  });
+
+  if (!matchMedia("(prefers-reduced-motion: reduce)").matches){
+    timer = setInterval(advance, 5200);
+    document.addEventListener("visibilitychange", function(){
+      if (document.hidden) { clearInterval(timer); timer = null; }
+      else if (!timer && !userTook) timer = setInterval(advance, 5200);
+    });
+  }
+
+  // ---- tokens, read back from this page's own CSS ----
+  var tokens = [
+    ["paper", "--paper"], ["ink", "--ink"], ["muted", "--muted"],
+    ["rule", "--rule"], ["accent", "--accent"], ["brass", "--brass"]
+  ];
+  var root = getComputedStyle(document.documentElement);
+  var box = document.getElementById("swatches");
+  tokens.forEach(function(t){
+    var value = (root.getPropertyValue(t[1]) || "").trim();
+    var el = document.createElement("div");
+    el.className = "sw";
+    el.innerHTML = '<div class="chip" style="background:' + value + '"></div>' +
+      '<div class="lab"><span class="nm">' + t[0] + '</span><span class="hx">' + value + '</span></div>';
+    box.appendChild(el);
+  });
+
+  // ---- live probe: prove the cage from inside it ----
+  var originEl = document.getElementById("p-origin");
+  var cookieEl = document.getElementById("p-cookie");
+  var storageEl = document.getElementById("p-storage");
+
+  var frameOrigin = "";
+  try { frameOrigin = String(self.origin || ""); } catch (e) { frameOrigin = ""; }
+  originEl.textContent = frameOrigin && frameOrigin !== "null" ? frameOrigin : "null";
+  originEl.className = "v" + (frameOrigin && frameOrigin !== "null" ? "" : " blocked");
+
+  var hasCookie = false;
+  try { hasCookie = !!document.cookie; } catch (e) { hasCookie = false; }
+  cookieEl.textContent = hasCookie ? "readable" : "blocked (opaque origin)";
+  cookieEl.className = "v" + (hasCookie ? "" : " blocked");
+
+  var hasStore = false;
+  try { localStorage.getItem("probe"); hasStore = true; } catch (e) { hasStore = false; }
+  storageEl.textContent = hasStore ? "readable" : "blocked (SecurityError)";
+  storageEl.className = "v" + (hasStore ? "" : " blocked");
+
+  // version label, when the host viewer passes one along
+  var ver = document.getElementById("f-ver");
+  try {
+    var q = new URLSearchParams(location.search).get("v");
+    if (q) ver.textContent = q;
+  } catch (e) {}
+</script>
+</body>
+</html>

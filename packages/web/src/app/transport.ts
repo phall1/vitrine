@@ -240,6 +240,7 @@ function seedRecords(): DemoRecord[] {
     };
   };
   return [
+    seed("c0de1a02-7f3b-4c58-9e21-5d8b6a4f0c93", "Vitrine, in vitrine", "box", "public", "/demo/a/vitrine-in-vitrine/index.html", 35 * 60_000),
     seed("4a7f9c21-3e5b-4d8a-9f1c-2b6d8e0a1c44", "Tide Chart", "chart", "public", "/demo/a/tide-chart/index.html", 2 * 3600_000),
     seed("9d3c5e07-8b1a-4f62-a0d3-6c2e4f8b9a17", "Field Notes", "notes", "public", "/demo/a/field-notes/index.html", 26 * 3600_000),
     seed("b8e2a6d4-1c9f-4b73-8e5a-0d7c3f9b2e68", "Palindrome", "page", "unlisted", "/demo/a/palindrome/index.html", 3 * 86400_000),

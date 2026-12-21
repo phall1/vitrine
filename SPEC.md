@@ -176,8 +176,9 @@ Recorded by the server implementation; docs/API.md is the detailed reference.
 - **Bundled text:** `docs/GUIDE.md` and migrations are compiled into `src/generated/assets.ts` by
   `bun run gen` (run by `dev`/`test`) so any bundler works without text loaders.
 - **Front end:** `packages/web` builds a static site to `dist/` (Bun.build): landing at `/`, the `/app`
-  SPA consuming `/api/v1` (and the viewer bootstrap endpoint), and three seeded demo artifacts under
-  `/demo/a/`. `bun run gen` embeds every file into `src/generated/web.ts`; the server serves the shell with
+  SPA consuming `/api/v1` (and the viewer bootstrap endpoint), and four seeded demo artifacts under
+  `/demo/a/` (`vitrine-in-vitrine` is the self-portrait: the landing preview, and first in the demo
+  collection/explore). `bun run gen` embeds every file into `src/generated/web.ts`; the server serves the shell with
   `Cache-Control: no-store` and a strict CSP, `/v/<id>` returns 404 status for artifacts the caller cannot
   view, and `GET/HEAD` on SPA routes always serves the shell (the app renders 404s from the API).
 - **Static demo deploy:** `packages/web/worker.ts` + `wrangler.jsonc` serve the same `dist/` from Workers
