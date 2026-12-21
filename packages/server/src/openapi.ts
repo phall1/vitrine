@@ -198,7 +198,7 @@ export function openapi(server: string) {
         ),
         Deleted: obj({ deleted: { type: "boolean" }, id: str }),
         Health: obj({ ok: { type: "boolean" }, version: str }),
-        Whoami: obj({ principal: str, via: { type: "string", enum: ["token", "bootstrap", "cookie", "tailscale", "access"] }, admin: { type: "boolean" } }),
+        Whoami: obj({ principal: str, via: { type: "string", enum: ["token", "bootstrap", "cookie", "tailscale", "access", "header"] }, admin: { type: "boolean" } }),
         Token: obj({ id: str, token: { type: "string", description: "Secret; shown once" }, principal: str, name: str, created_at: str }),
         TokenList: obj({
           tokens: { type: "array", items: obj({ id: str, principal: str, name: str, created_at: str, revoked_at: nullableStr }) },

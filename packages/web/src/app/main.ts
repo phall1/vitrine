@@ -188,7 +188,7 @@ function appHeader(route: Route): HTMLElement {
   } else if (me) {
     who = [
       h("span", { class: "who", title: me.via === "cookie" ? "Signed in with a browser session" : `Signed in via ${me.via}` }, me.principal),
-      me.via === "cookie" || me.via === "tailscale" || me.via === "access"
+      me.via === "cookie" || me.via === "tailscale" || me.via === "access" || me.via === "header"
         ? h(
             "button",
             {
@@ -664,15 +664,17 @@ function renderLogin(view: HTMLElement, _route: Route): void {
         h(
           "p",
           { class: "lede" },
-          me.via === "tailscale" || me.via === "access"
-            ? `Your identity comes from your ${me.via === "tailscale" ? "tailnet" : "Cloudflare Access"} session; there is nothing to sign in to here.`
+          me.via === "tailscale" || me.via === "access" || me.via === "header"
+            ? `Your identity comes from your ${
+                me.via === "tailscale" ? "tailnet" : me.via === "access" ? "Cloudflare Access" : "sign-in proxy"
+              } session; there is nothing to sign in to here.`
             : "This browser holds a revocable session cookie for your token.",
         ),
         h(
           "div",
           { class: "row-actions" },
           h("a", { class: "btn btn-primary", href: "/app/" }, "Open the collection"),
-          me.via === "cookie" || me.via === "tailscale" || me.via === "access"
+          me.via === "cookie" || me.via === "tailscale" || me.via === "access" || me.via === "header"
             ? h("button", { type: "button", class: "btn btn-ghost", on: { click: () => transport.logout() } }, "Sign out")
             : null,
         ),

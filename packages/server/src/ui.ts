@@ -47,6 +47,11 @@ function noStoreHtmlHeaders(c: Context<AppEnv>): Headers {
 
 type AssetKind = "html" | "static" | "demo";
 
+/** Embedded assets are text, or base64 for binary files (wasm, images, fonts). */
+export function decodeAssetBody(asset: { body: string; encoding?: string }): string | Uint8Array {
+  return asset.encoding === "base64" ? Uint8Array.from(atob(asset.body), (ch) => ch.charCodeAt(0)) : asset.body;
+}
+
 function serveAsset(c: Context<AppEnv>, path: string, kind: AssetKind, status = 200): Response {
   const asset = WEB_ASSETS[path];
   if (!asset) return c.json({ error: "not_found", message: "not found" }, 404);
@@ -70,7 +75,8 @@ function serveAsset(c: Context<AppEnv>, path: string, kind: AssetKind, status = 
       "Cache-Control": "public, max-age=300",
     });
   }
-  return new Response(c.req.method === "HEAD" ? null : asset.body, { status, headers });
+  const body = decodeAssetBody(asset);
+  return new Response(c.req.method === "HEAD" ? null : body, { status, headers });
 }
 
 const shell = (c: Context<AppEnv>, status = 200) => serveAsset(c, "app/index.html", "html", status);
@@ -101,13 +107,28 @@ ui.use("*", authMiddleware);
 
 // ---- static front end (app origin only; the content host is filtered in index.ts) ----
 
+/** Any embedded asset except the two HTML entry points (served explicitly) and demo/** (served sandboxed). */
+const isStaticWebAsset = (path: string): boolean =>
+  !!WEB_ASSETS[path] && path !== "index.html" && path !== "app/index.html" && !path.startsWith("demo/");
+
+// Front-end-build agnostic static serving: whatever the embedded tree ships (vanilla JS/CSS,
+// a Rune/WASM bundle, fonts, images) is served here; unknown paths fall through to the SPA shell.
+ui.use("*", async (c, next) => {
+  if (c.req.method === "GET" || c.req.method === "HEAD") {
+    let path = "";
+    try {
+      path = decodeURIComponent(new URL(c.req.url).pathname.replace(/^\/+/, ""));
+    } catch {
+      path = "";
+    }
+    if (!path.includes("..") && !path.includes("\\") && isStaticWebAsset(path)) {
+      return serveAsset(c, path, "static");
+    }
+  }
+  await next();
+});
+
 ui.on(["GET", "HEAD"], "/", (c) => serveAsset(c, "index.html", "html"));
-for (const p of ["/landing.js", "/landing.css", "/llms.txt"]) {
-  ui.on(["GET", "HEAD"], p, (c) => serveAsset(c, p.slice(1), "static"));
-}
-for (const p of ["/app/main.js", "/app/app.css"]) {
-  ui.on(["GET", "HEAD"], p, (c) => serveAsset(c, p.slice(1), "static"));
-}
 ui.on(["GET", "HEAD"], "/demo/*", (c) => {
   let path = new URL(c.req.url).pathname.replace(/^\/+/, "");
   if (path.endsWith("/")) path += "index.html";

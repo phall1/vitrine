@@ -24,6 +24,8 @@
   "include": [
     "src/**/*.ts",
     "build.ts",
+    "contract.ts",
+    "verify.ts",
     "worker.ts"
   ]
 }

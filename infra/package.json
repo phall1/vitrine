@@ -8,7 +8,12 @@
     "plan:local": "alchemy plan --stage local",
     "plan:cloudflare": "alchemy plan --stage cloudflare",
     "deploy:cloudflare": "test -n \"$VITRINE_DOMAIN\" || { echo \"set VITRINE_DOMAIN (and optionally VITRINE_CONTENT_DOMAIN) first\" >&2; exit 2; }; alchemy deploy --stage cloudflare",
+    "plan:portable": "alchemy plan --stage portable",
+    "deploy:portable": "alchemy deploy --stage portable --yes",
     "token:local": "plutil -extract EnvironmentVariables.WORKER_VAR_BOOTSTRAP_TOKEN raw \"$HOME/Library/LaunchAgents/dev.vitrine.server.plist\"",
+    "token:cloudflare": "bun token.ts cloudflare",
+    "token:portable": "bun token.ts portable",
+    "test": "bun test",
     "status:local": "launchctl print gui/$(id -u)/dev.vitrine.server | grep -E \"state|pid|runs|last exit\"; tailscale serve status",
     "typecheck": "tsc --noEmit -p ."
   },

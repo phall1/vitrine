@@ -4,6 +4,8 @@ import type { AppEnv, Env, Principal } from "./env";
 import { ApiError, b64urlDecode, nowIso, safeEqual, sha256Hex } from "./util";
 
 export const SESSION_COOKIE = "vitrine_token";
+/** Cloudflare Access session cookie; present on bypassed paths where Access omits its header. */
+export const ACCESS_COOKIE = "CF_Authorization";
 /** Login sessions are revocable tokens with this id prefix, minted by POST /login. */
 export const SESSION_PREFIX = "ses_";
 
@@ -68,9 +70,24 @@ export function hostAllowed(env: Env, url: URL): boolean {
   return trust || !env.APP_ORIGIN || isLoopback(new URL(env.APP_ORIGIN).hostname);
 }
 
-/** Tailscale identity headers count only on APP_ORIGIN's exact host (the name `tailscale serve` forwards). */
+/** Proxy identity headers count only on APP_ORIGIN's exact host (the name `tailscale serve` forwards). */
+function onAppHost(env: Env, url: URL): boolean {
+  return !!env.APP_ORIGIN && new URL(env.APP_ORIGIN).host === url.host;
+}
+
 function trustsTailscale(env: Env, url: URL): boolean {
-  return truthy(env.TRUST_TAILSCALE_HEADERS) && !!env.APP_ORIGIN && new URL(env.APP_ORIGIN).host === url.host;
+  return truthy(env.TRUST_TAILSCALE_HEADERS) && onAppHost(env, url);
+}
+
+/** Normalized reverse-proxy identity header name, or undefined when unset/invalid. */
+function identityHeaderName(env: Env): string | undefined {
+  const name = env.TRUST_IDENTITY_HEADER?.trim();
+  return name && /^[a-z0-9-]+$/i.test(name) ? name.toLowerCase() : undefined;
+}
+
+/** The configured proxy identity header is trusted only on APP_ORIGIN's exact host. */
+function trustsIdentityHeader(env: Env, url: URL): boolean {
+  return !!identityHeaderName(env) && onAppHost(env, url);
 }
 
 /**
@@ -88,7 +105,8 @@ function make(env: Env, principal: string, via: Principal["via"], ambient: boole
 
 /**
  * Resolves who is calling. Order: Authorization bearer (an invalid bearer is a hard 401),
- * session cookie, Tailscale-User-Login (only if TRUST_TAILSCALE_HEADERS), Cloudflare Access JWT.
+ * session cookie, Tailscale-User-Login (only if TRUST_TAILSCALE_HEADERS),
+ * reverse-proxy identity header (only if TRUST_IDENTITY_HEADER), Cloudflare Access JWT.
  */
 export async function resolvePrincipal(c: Context<AppEnv>, opts: { bearerOnly?: boolean } = {}): Promise<Principal | null> {
   const env = c.env;
@@ -108,17 +126,35 @@ export async function resolvePrincipal(c: Context<AppEnv>, opts: { bearerOnly?: 
     if (found) return make(env, found.principal, "cookie", true);
   }
 
-  if (trustsTailscale(env, new URL(c.req.url))) {
+  const url = new URL(c.req.url);
+  if (trustsTailscale(env, url)) {
     const login = c.req.header("tailscale-user-login");
     if (login && isProxyIdentity(login)) return make(env, login, "tailscale", true);
   }
 
-  const jwt = c.req.header("cf-access-jwt-assertion");
+  if (trustsIdentityHeader(env, url)) {
+    const login = c.req.header(identityHeaderName(env)!)?.trim();
+    if (login && isProxyIdentity(login)) return make(env, login, "header", true);
+  }
+
+  const jwt = accessJwt(c);
   if (jwt && env.ACCESS_TEAM_DOMAIN && env.ACCESS_AUD) {
     const email = await verifyAccessJwt(env, jwt);
     if (email && isProxyIdentity(email)) return make(env, email, "access", true);
   }
   return null;
+}
+
+/**
+ * The Access JWT for this request: the header Access injects on protected paths, or the
+ * `CF_Authorization` cookie the browser still carries on paths Access is configured to bypass
+ * (e.g. `/api/*` and `/mcp`, so bearer clients reach the API while people stay logged in).
+ * Same-origin enforcement below still applies to every state-changing request carrying it.
+ */
+export function accessJwt(c: Context<AppEnv>): string | undefined {
+  const header = c.req.header("cf-access-jwt-assertion");
+  if (header) return header;
+  return getCookie(c, ACCESS_COOKIE) || undefined;
 }
 
 /**

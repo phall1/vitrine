@@ -1,26 +1,30 @@
 #!/usr/bin/env node
 // Runs the bundled vitrine Worker under Miniflare (workerd) with persisted local
-// D1/R2 state. The Worker applies its own D1 migrations (d1_migrations table),
-// so this runner only hosts it. Started by launchd (infra/src/LaunchdService.ts);
-// all config comes from the environment the plist sets:
+// D1/R2 state. Shared by the `local` (launchd + tailscale serve) hoster and the
+// portable self-host kit (bare process / container). The Worker applies its own
+// D1 migrations (d1_migrations table), so this runner only hosts it. Config comes
+// from the environment:
 //
-//   VITRINE_SCRIPT          bundled ESM worker
-//   VITRINE_STATE_DIR       persisted state root (d1/, r2/, cache/ under it)
-//   VITRINE_HOST/PORT       listen address (loopback only)
+//   VITRINE_SCRIPT          bundled ESM worker (absolute, or relative to this file)
+//   VITRINE_STATE_DIR       persisted state root (d1/, r2/, cache/ under it; relative to this file)
+//   VITRINE_HOST/PORT       listen address (loopback by default)
 //   VITRINE_COMPAT_DATE     workerd compatibility date
 //   VITRINE_COMPAT_FLAGS    comma-separated compatibility flags
 //   VITRINE_D1_BINDING      D1 binding name (default DB)
 //   VITRINE_R2_BINDING      R2 binding name (default BLOBS)
 //   WORKER_VAR_<NAME>       becomes env.<NAME> in the Worker
-import { dirname } from "node:path";
+import { dirname, isAbsolute, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { convertV4MiniflareOptions, Log, LogLevel, Miniflare } from "miniflare";
 
+const here = dirname(fileURLToPath(import.meta.url));
 const env = process.env;
 const required = (k) => {
   const v = env[k];
   if (!v) throw new Error(`missing ${k}`);
   return v;
 };
+const resolveFromHere = (p) => (isAbsolute(p) ? p : resolve(here, p));
 
 // Trust boundary: the Worker honors Tailscale-User-Login only for Host = APP_ORIGIN's host (what
 // `tailscale serve` forwards) and rejects foreign Hosts (DNS rebinding), so browsers cannot forge an
@@ -28,14 +32,16 @@ const required = (k) => {
 // The real fix, `tailscale serve unix:<0700 socket>` with this TCP port token-only, is not used because
 // tailscaled only serves Unix sockets for root or a sudo-capable operator, which an unattended
 // `alchemy deploy` is not. See SPEC.md "Local trust boundary".
+const trustTailscale = ["1", "true", "yes"].includes(env.WORKER_VAR_TRUST_TAILSCALE_HEADERS ?? "");
 const host = env.VITRINE_HOST ?? "127.0.0.1";
-if (host !== "127.0.0.1" && host !== "::1" && host !== "localhost") {
+const loopback = host === "127.0.0.1" || host === "::1" || host === "localhost";
+if (!loopback && trustTailscale) {
   // TRUST_TAILSCALE_HEADERS is only safe when nothing but tailscale serve can reach us.
-  throw new Error(`refusing to bind ${host}: the local target must listen on loopback only`);
+  throw new Error(`refusing to bind ${host} while trusting Tailscale headers: the local target must listen on loopback only`);
 }
 const port = Number(required("VITRINE_PORT"));
-const scriptPath = required("VITRINE_SCRIPT");
-const stateDir = required("VITRINE_STATE_DIR");
+const scriptPath = resolveFromHere(required("VITRINE_SCRIPT"));
+const stateDir = resolveFromHere(required("VITRINE_STATE_DIR"));
 const d1Binding = env.VITRINE_D1_BINDING ?? "DB";
 const r2Binding = env.VITRINE_R2_BINDING ?? "BLOBS";
 

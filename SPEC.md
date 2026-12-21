@@ -6,12 +6,21 @@ the HTTP API, the `vitrine` CLI, or the remote MCP endpoint served by the same s
 
 ## Principles
 - **HTTP API is the source of truth.** CLI and MCP are thin clients over it. No logic lives only in a client.
-- **One codebase, two targets.** The server is written against the Workers runtime API (Hono on workerd).
-  - `cloudflare` target: Worker + D1 (metadata) + R2 (files). Deployed by Alchemy.
-  - `local` target: same Worker run by workerd/Miniflare on the Mac with persisted local D1/R2 state,
+- **One codebase, many hosters.** The server is written against the Workers runtime API (Hono on workerd).
+  - `cloudflare` hoster: Worker + D1 (metadata) + R2 (files) + custom domain + optional Access login. Deployed by Alchemy.
+  - `local` hoster: same Worker run by workerd/Miniflare on the Mac with persisted local D1/R2 state,
     kept alive by launchd, exposed on the tailnet with `tailscale serve`. Also managed by Alchemy
     (custom resources `LaunchdService`, `TailscaleServe`).
-  - Storage is reached only through `D1Database`/`R2Bucket` bindings, so both targets run identical code.
+  - `portable` hoster: builds a self-contained kit (bundled Worker, Miniflare runner, env with bootstrap
+    token, Dockerfile, persisted state) runnable on any Node 20+ machine/container with no hosted service.
+  - A hoster is an Effect returning a flat deployment record (`infra/src/hosting.ts`); anyone can add one
+    and select it via `--stage`/`VITRINE_HOSTER`. Shared dependency-free descriptors in
+    `packages/shared/src/hosting.ts` let an external org stack build the same Access apps and Worker env.
+  - Storage is reached only through `D1Database`/`R2Bucket` bindings, so all hosters run identical code.
+  - Login federation is pluggable: bearer tokens, cookie sessions, Tailscale, Cloudflare Access, or any
+    reverse-proxy identity header (`TRUST_IDENTITY_HEADER`).
+  - The front end is swappable: `VITRINE_WEB_DIST` embeds any prebuilt tree (e.g. Rune/WASM) that meets
+    `packages/web/contract.ts` (`docs/FRONTEND.md`).
 - **Artifact content is hostile.** It is agent-written HTML/JS and must never run with access to the
   app origin (tokens, API, UI).
 - Infra in Alchemy everywhere. TypeScript, Bun for tooling, pnpm workspace optional (keep it simple).
@@ -21,9 +30,10 @@ the HTTP API, the `vitrine` CLI, or the remote MCP endpoint served by the same s
 packages/server   Hono Worker: API, static front-end serving, content serving, remote MCP (/mcp)
 packages/web      Landing page + /app single-page front end (vanilla TS/CSS, static build, demo worker)
 packages/cli      `vitrine` CLI (Bun/Node, zero deps beyond fetch), thin over the API
-packages/shared   types + API client used by cli (and mcp if useful)
-infra/            alchemy.run.ts: stages `local` (Mac) and `cloudflare`; custom resources
-docs/             GUIDE.md (rules agents read before publishing), API.md
+packages/shared   types + API client + dependency-free hosting descriptors (src/hosting.ts)
+infra/            alchemy.run.ts: hoster registry (`local`, `cloudflare`, `portable`); src/hosters/;
+                  custom resources; runtime/serve.mjs Miniflare runner
+docs/             GUIDE.md (rules agents read before publishing), API.md, HOSTING.md, FRONTEND.md
 skills/vitrine/SKILL.md   drop-in skill for shell-only harnesses
 evals/            eval harness: agents build artifacts via vitrine only; Playwright render check
 ```
@@ -44,9 +54,15 @@ evals/            eval harness: agents build artifacts via vitrine only; Playwri
 - Tailnet humans: on the `local` target, `tailscale serve` adds `Tailscale-User-Login`; trust it **only**
   when the server is bound to loopback (config flag `TRUST_TAILSCALE_HEADERS=1`) and only on requests whose
   `Host` is `APP_ORIGIN`'s host (the name `tailscale serve` forwards, port included). That login is the principal.
-- Cloudflare humans: Cloudflare Access JWT header if configured (`aud`, `iss`, `exp` required, `nbf`), else token.
-- Proxy identities (Tailscale, Access) must be `user@domain`; `admin` and every principal without `@` are
-  reserved for tokens, so no proxy identity can become the bootstrap admin or a token-only principal.
+- Cloudflare humans: Cloudflare Access JWT header, or the `CF_Authorization` cookie on Access-bypassed paths
+  such as `/api/*` (when `ACCESS_AUD`/`ACCESS_TEAM_DOMAIN` are configured; `aud`, `iss`, `exp` required, `nbf`),
+  else token. Machine clients use bearer tokens on the bypassed API/MCP paths without an Access login.
+- Reverse-proxy humans: `TRUST_IDENTITY_HEADER=<header name>` (e.g. `X-Auth-Request-Email` from oauth2-proxy
+  or Pomerium) is the principal, honored only on `APP_ORIGIN`'s exact host and only when the config name is a
+  valid header token; the value must be `user@domain`. `via` is `"header"`.
+- Proxy identities (Tailscale, Access, identity header) must be `user@domain`; `admin` and every principal
+  without `@` are reserved for tokens, so no proxy identity can become the bootstrap admin or a token-only
+  principal.
 - Host allowlist: with `APP_ORIGIN` set or Tailscale trust on, any other `Host` than `APP_ORIGIN`'s or
   `CONTENT_ORIGIN`'s is `421` (DNS rebinding); loopback names are also served but token-only.
 - Local trust boundary: anything that can open a TCP connection to the loopback port can forge `Host` and
@@ -137,7 +153,8 @@ guide; tool descriptions stay short and specific.
 1. `bun run infra:local` (alchemy, stage local) brings the server up under launchd on the Mac, reachable
    at `https://<mac>.<tailnet>.ts.net:<port>/` via tailscale serve, surviving reboot.
 2. `alchemy deploy --stage cloudflare` deploys the same server to Cloudflare (needs domain config; may be
-   dry-run validated if no domain chosen yet).
+   dry-run validated if no domain chosen yet); `--stage portable` writes a runnable self-host kit; custom
+   hosters implement `infra/src/hosting.ts`.
 3. API, CLI, MCP pass an end-to-end test suite against a local server (create → edit → conflict → rollback
    → visibility → KV → isolation headers).
 4. Eval loop: ≥5 fresh subagents, given only docs + one interface each (CLI / MCP / curl), each build a
@@ -163,9 +180,10 @@ Recorded by the server implementation; docs/API.md is the detailed reference.
 - **Rollback** publishes a new version (parent = base) whose files equal the target; history is append-only.
 - **PATCH and rollback `base_version`** are optional (checked when present) so visibility/title changes and
   rollbacks need no re-read; the CLI fetches the live version when `--base` is omitted and says so.
-- **Ambient credentials** (session cookie, Tailscale header, Access JWT) are accepted for non-GET API calls only
-  from the app origin (`Origin` = `APP_ORIGIN`, never the request URL; `Sec-Fetch-Site: same-origin` when no
-  Origin). Without `APP_ORIGIN` the request origin is the reference. `/mcp` accepts bearer tokens only.
+- **Ambient credentials** (session cookie, Tailscale header, reverse-proxy identity header, Access JWT) are
+  accepted for non-GET API calls only from the app origin (`Origin` = `APP_ORIGIN`, never the request URL;
+  `Sec-Fetch-Site: same-origin` when no Origin). Without `APP_ORIGIN` the request origin is the reference.
+  `/mcp` accepts bearer tokens only.
 - **Viewer login:** `/login` (same-origin only) accepts a token and mints a login session (`ses_…` token,
   30 days, table `token_sessions` records its parent) stored in an HttpOnly SameSite=Strict cookie on the
   app origin. `/logout` (same-origin only) revokes it; revoking the parent token kills its sessions.
@@ -178,8 +196,11 @@ Recorded by the server implementation; docs/API.md is the detailed reference.
 - **Front end:** `packages/web` builds a static site to `dist/` (Bun.build): landing at `/`, the `/app`
   SPA consuming `/api/v1` (and the viewer bootstrap endpoint), and four seeded demo artifacts under
   `/demo/a/` (`vitrine-in-vitrine` is the self-portrait: the landing preview, and first in the demo
-  collection/explore). `bun run gen` embeds every file into `src/generated/web.ts`; the server serves the shell with
-  `Cache-Control: no-store` and a strict CSP, `/v/<id>` returns 404 status for artifacts the caller cannot
+  collection/explore). `bun run gen` embeds every file into `src/generated/web.ts` (text as UTF-8, binary
+  assets such as `.wasm`/images/fonts as base64); `VITRINE_WEB_DIST` can substitute any prebuilt tree that
+  passes `packages/web/contract.ts` (e.g. Rune/WASM), and any embedded non-demo asset is served statically
+  with its content type. The server serves the shell with `Cache-Control: no-store` and a strict CSP
+  (`script-src 'self' 'wasm-unsafe-eval'`), `/v/<id>` returns 404 status for artifacts the caller cannot
   view, and `GET/HEAD` on SPA routes always serves the shell (the app renders 404s from the API).
 - **Static demo deploy:** `packages/web/worker.ts` + `wrangler.jsonc` serve the same `dist/` from Workers
   Static Assets (free plan, no D1/R2) with SPA fallbacks and sandbox headers; `/api/v1/health` answers

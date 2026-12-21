@@ -13,13 +13,17 @@ Rules for agents (concurrency, sizes, isolation): `GET /api/v1/guide` ([GUIDE.md
   or `Sec-Fetch-Site: same-origin` when no `Origin` is sent), else `403`.
 - `TRUST_TAILSCALE_HEADERS=1`: `Tailscale-User-Login` is the principal, only on requests whose `Host` is
   `APP_ORIGIN`'s host (what `tailscale serve` forwards); loopback hosts are token-only.
+- `TRUST_IDENTITY_HEADER=<header>` (e.g. `X-Auth-Request-Email`): an authenticating reverse proxy in front
+  of the server can assert the signed-in email; the header is honored only on `APP_ORIGIN`'s exact host
+  (and only if the configured name is a valid HTTP header token). `via` is `"header"`.
 - Cloudflare Access: if `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` are set, a valid `Cf-Access-Jwt-Assertion`
-  (RS256, `aud`, `iss` = `https://<ACCESS_TEAM_DOMAIN>`, `exp` required, `nbf` honored) → its `email`.
-- Tailscale and Access identities must look like `user@domain`. `admin` and principals without `@` are
-  reserved for tokens, so a proxy identity can never be the bootstrap admin.
-- Cookie / Tailscale / Access credentials are *ambient*: non-GET requests carrying them must come from
-  the app origin (`Origin` = `APP_ORIGIN`, never the request's own URL; or `Sec-Fetch-Site: same-origin`
-  without `Origin`), else `403`.
+  header (or the `CF_Authorization` cookie the browser still sends on Access-bypassed paths like `/api/*`)
+  — RS256, `aud`, `iss` = `https://<ACCESS_TEAM_DOMAIN>`, `exp` required, `nbf` honored → its `email`.
+- Proxy identities (Tailscale, identity header, Access) must look like `user@domain`. `admin` and
+  principals without `@` are reserved for tokens, so a proxy identity can never be the bootstrap admin.
+- Cookie / Tailscale / identity-header / Access credentials are *ambient*: non-GET requests carrying them
+  must come from the app origin (`Origin` = `APP_ORIGIN`, never the request's own URL; or
+  `Sec-Fetch-Site: same-origin` without `Origin`), else `403`.
 - Host allowlist: when `APP_ORIGIN` is set or Tailscale headers are trusted, a request whose `Host` is not
   `APP_ORIGIN`'s or `CONTENT_ORIGIN`'s host (or a loopback name, token-only) is `421 misdirected`.
 - Reads of `unlisted`/`public` artifacts need no auth. Writes always do.
@@ -123,7 +127,7 @@ PATCH) must equal `live_version`, checked atomically in the same D1 transaction 
 ### Storage (per artifact, two scopes)
 Every route takes `?scope=shared` (default; one namespace per artifact) or `?scope=user` (the caller's
 own namespace, keyed by principal). Reading needs view access. Writing `shared` needs an identified
-caller (owner or any viewer with a token, login cookie, Tailscale identity or Access JWT); anonymous
+caller (owner or any viewer with a token, login cookie, Tailscale identity, identity header, or Access JWT); anonymous
 writes are `403 read_only`. `scope=user` without identity is `401 unauthorized`.
 
 - `GET /artifacts/:id/kv?prefix=&scope=` → `{artifact_id, scope, keys: [{key, size, updated_at}]}`

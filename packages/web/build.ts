@@ -10,12 +10,21 @@
 //
 // The server embeds this folder (packages/server/scripts/gen.ts → src/generated/web.ts) so the
 // Worker carries its own UI. A different front end (a Rune/WASM build) can replace dist/ wholesale:
-// the contract is only these paths plus the JSON API under /api/v1.
-import { cpSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+// point VITRINE_WEB_DIST at a prebuilt directory; the contract is REQUIRED_FRONTEND_FILES in
+// contract.ts plus the JSON API under /api/v1 (see docs/FRONTEND.md).
+import { cpSync, mkdirSync, rmSync, statSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { listFiles } from "./contract.ts";
 
+export { listFiles };
 export const WEB_DIR = import.meta.dirname;
 export const DIST_DIR = join(WEB_DIR, "dist");
+
+/** A prebuilt front-end tree named by VITRINE_WEB_DIST, bypassing the default build; else undefined. */
+export const frontendDistOverride = (env: Record<string, string | undefined> = process.env): string | undefined => {
+  const dir = env.VITRINE_WEB_DIST?.trim();
+  return dir ? resolve(dir) : undefined;
+};
 
 async function bundle(entry: string, outdir: string, name: string): Promise<void> {
   const res = await Bun.build({
@@ -29,17 +38,6 @@ async function bundle(entry: string, outdir: string, name: string): Promise<void
     for (const log of res.logs) console.error(log);
     throw new Error(`web build failed: ${entry}`);
   }
-}
-
-/** Every file under dir, as sorted `/`-separated paths relative to dir. */
-export function listFiles(dir: string, base = dir): string[] {
-  const out: string[] = [];
-  for (const name of readdirSync(dir)) {
-    const p = join(dir, name);
-    if (statSync(p).isDirectory()) out.push(...listFiles(p, base));
-    else out.push(relative(base, p).split("\\").join("/"));
-  }
-  return out.sort();
 }
 
 export async function buildWeb(): Promise<string[]> {

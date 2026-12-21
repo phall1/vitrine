@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { parseContentType } from "../src/api";
-import { type Jwk, hostAllowed, isProxyIdentity, verifyAccessJwt } from "../src/auth";
+import { type Jwk, accessJwt, hostAllowed, isProxyIdentity, resolvePrincipal, verifyAccessJwt } from "../src/auth";
 import { bridgeNonce, bridgeShim, injectBridge, mintBridgeNonce } from "../src/content";
 import type { Env } from "../src/env";
 import { applyEdits, b64urlEncode, validatePath } from "../src/util";
@@ -125,5 +125,58 @@ describe("verifyAccessJwt claims", () => {
     expect(await verifyAccessJwt(env, await sign({ ...good(), nbf: now() + 300 }), keys)).toBeNull();
     expect(await verifyAccessJwt(env, await sign({ ...good(), iss: "https://evil.cloudflareaccess.com" }), keys)).toBeNull();
     expect(await verifyAccessJwt(env, await sign({ ...good(), aud: "other" }), keys)).toBeNull();
+  });
+});
+
+describe("accessJwt", () => {
+  const ctx = (headers: Record<string, string>) => {
+    const raw = new Request("https://app.example/", { headers });
+    return { req: { raw, header: (name: string) => raw.headers.get(name) ?? undefined } } as never;
+  };
+  test("prefers the Access header, falls back to the CF_Authorization cookie (bypassed paths)", () => {
+    expect(accessJwt(ctx({ "cf-access-jwt-assertion": "hdr" }))).toBe("hdr");
+    expect(accessJwt(ctx({ cookie: "a=1; CF_Authorization=cookie-jwt; b=2" }))).toBe("cookie-jwt");
+    expect(accessJwt(ctx({ "cf-access-jwt-assertion": "hdr", cookie: "CF_Authorization=cookie-jwt" }))).toBe("hdr");
+    expect(accessJwt(ctx({}))).toBeUndefined();
+  });
+});
+
+describe("reverse-proxy identity header (TRUST_IDENTITY_HEADER)", () => {
+  const ctx = (env: Partial<Env>, url: string, headers: Record<string, string>) => {
+    const raw = new Request(url, { headers });
+    return {
+      env,
+      req: { raw, url, header: (name: string) => raw.headers.get(name) ?? undefined },
+    } as never;
+  };
+  const env = (over: Partial<Env> = {}) =>
+    ({
+      APP_ORIGIN: "https://v.example",
+      TRUST_IDENTITY_HEADER: "X-Auth-Request-Email",
+      ADMINS: "boss@corp.test",
+      ...over,
+    }) as unknown as Env;
+  test("trusts the configured header as an ambient email on the app host", async () => {
+    const auth = await resolvePrincipal(ctx(env(), "https://v.example/api/v1/whoami", { "x-auth-request-email": "alice@corp.test" }));
+    expect(auth).toMatchObject({ principal: "alice@corp.test", via: "header", ambient: true, admin: false });
+  });
+  test("header is ignored on other hosts, without APP_ORIGIN, or when unset", async () => {
+    expect(await resolvePrincipal(ctx(env(), "https://evil.example/", { "x-auth-request-email": "alice@corp.test" }))).toBeNull();
+    expect(
+      await resolvePrincipal(ctx(env({ APP_ORIGIN: undefined }), "https://v.example/", { "x-auth-request-email": "alice@corp.test" })),
+    ).toBeNull();
+    expect(await resolvePrincipal(ctx(env({ TRUST_IDENTITY_HEADER: undefined }), "https://v.example/", { "x-auth-request-email": "alice@corp.test" }))).toBeNull();
+  });
+  test("non-email values (admin, lists, blank) are rejected and ADMINS applies", async () => {
+    for (const bad of ["admin", "alice@corp.test, bob@corp.test", "", " alice"]) {
+      expect(await resolvePrincipal(ctx(env(), "https://v.example/", { "x-auth-request-email": bad }))).toBeNull();
+    }
+    const auth = await resolvePrincipal(ctx(env(), "https://v.example/", { "x-auth-request-email": "boss@corp.test" }));
+    expect(auth).toMatchObject({ principal: "boss@corp.test", admin: true });
+  });
+  test("invalid header names are ignored", async () => {
+    expect(
+      await resolvePrincipal(ctx(env({ TRUST_IDENTITY_HEADER: "Bad Header!" }), "https://v.example/", { "x-auth-request-email": "alice@corp.test" })),
+    ).toBeNull();
   });
 });
