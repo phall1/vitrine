@@ -68,15 +68,32 @@ describe("front-end tree contract", () => {
   });
 });
 
-describe("static demo publish flag", () => {
+describe("static demo worker", () => {
+  const envWith = (files: Record<string, string> = {}, vars: { DEMO_PUBLISH?: string } = {}) => ({
+    ASSETS: {
+      fetch: async (req: Request) => {
+        const path = new URL(req.url).pathname;
+        const body = files[path];
+        return body === undefined ? new Response("missing", { status: 404 }) : new Response(body, { status: 200 });
+      },
+    },
+    ...vars,
+  });
+
   const health = async (vars: { DEMO_PUBLISH?: string }) => {
-    const env = {
-      ASSETS: { fetch: async () => new Response("missing", { status: 404 }) },
-      ...vars,
-    };
-    const res = await worker.fetch(new Request("https://demo.test/api/v1/health"), env);
+    const res = await worker.fetch(new Request("https://demo.test/api/v1/health"), envWith({}, vars));
     return res.json();
   };
+
+  test("serves the marketing landing at / (unlike the app-only live server)", async () => {
+    const res = await worker.fetch(
+      new Request("https://demo.test/"),
+      envWith({ "/index.html": '<!doctype html><title>landing</title><script src="/landing.js"></script>' }),
+    );
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toContain("text/html");
+    expect(await res.text()).toContain("/landing.js");
+  });
 
   test("defaults off and is enabled only by an explicit truthy DEMO_PUBLISH", async () => {
     expect(await health({})).toEqual({ ok: false, demo: true, publish: false });

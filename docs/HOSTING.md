@@ -142,7 +142,7 @@ Ways to plug in your org's login:
 
 - **Cloudflare Access** (`cloudflare` hoster): set `VITRINE_ACCESS_EMAILS` or `VITRINE_ACCESS_DOMAINS`
   plus `VITRINE_ACCESS_TEAM_DOMAIN`. The hoster creates two Access self-hosted apps: an allow app on the
-  whole host and a bypass app on `VITRINE_ACCESS_BYPASS` (default `/api/*,/mcp,/a/*,/demo/*`, so agent
+  whole host and a bypass app on `VITRINE_ACCESS_BYPASS` (default `/api/*,/mcp,/a/*`, so agent
   bearers and sandboxed artifact content work while humans keep their cookie). Both policies are inline,
   so the deploy token only needs Access Apps and Policies Edit. On bypassed paths the Worker still
   verifies the browser's `CF_Authorization` JWT itself.
@@ -175,11 +175,13 @@ domain; otherwise content is served from the app origin under `CSP: sandbox`.
 
 ## Front end swap (including Rune / WASM)
 
-The server embeds one static file tree and serves whatever it contains. Set `VITRINE_WEB_DIST` to a
-prebuilt directory before running the server build (`bun run --cwd packages/server gen`) to replace the
-default `packages/web/dist` front end wholesale — for example with a Rune/WASM build. The contract is
-`packages/web/contract.ts`: `index.html` and `app/index.html` must exist and be non-empty; every other
-file is embedded and served as a static asset on the app origin (binary files such as `.wasm`, `.png`,
-`.woff2` are base64-embedded by `gen.ts` and served as bytes with the right content type). The shell CSP
-allows `'wasm-unsafe-eval'`. `bun run --cwd packages/web verify [dir]` validates a tree. See
-[docs/FRONTEND.md](FRONTEND.md) for the full contract and data flow.
+The live server embeds the app portion of one static file tree and serves the shell at `/` and `/app/*`.
+Set `VITRINE_WEB_DIST` to a prebuilt directory before running the server build (`bun run --cwd
+packages/server gen`) to replace the default `packages/web/dist` front end wholesale — for example with a
+Rune/WASM build. The contract is `packages/web/contract.ts`: `index.html` and `app/index.html` must exist
+and be non-empty; `app/index.html` is the app shell, while `index.html`, `landing.*` and `demo/**` are
+static-demo-only and excluded from the server bundle. Every other file is embedded and served as a static
+asset on the app origin (binary files such as `.wasm`, `.png`, `.woff2` are base64-embedded by `gen.ts`
+and served as bytes with the right content type). The shell CSP allows `'wasm-unsafe-eval'`. `bun run
+--cwd packages/web verify [dir]` validates a tree. See [docs/FRONTEND.md](FRONTEND.md) for the full
+contract and data flow.

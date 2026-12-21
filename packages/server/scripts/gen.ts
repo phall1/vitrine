@@ -29,8 +29,15 @@ const errors = validateFrontendDir(webDir);
 if (errors.length) {
   throw new Error(`gen.ts: invalid front end at ${webDir}:\n  ${errors.join("\n  ")}`);
 }
+// Static-demo-only files (landing + seeded demo artifacts) are served from dist/ by
+// packages/web/worker.ts at vitrine.phall.io. The live server is app-only, so they are not
+// embedded into its Worker bundle and cannot be reached on a server host.
+const staticDemoOnly = (rel: string): boolean =>
+  rel === "index.html" || rel === "landing.js" || rel === "landing.css" || rel.startsWith("demo/");
+
 const webAssets: Record<string, { body: string; encoding?: "base64"; content_type: string }> = {};
 for (const rel of listFiles(webDir)) {
+  if (staticDemoOnly(rel)) continue;
   const file = join(webDir, rel);
   const type = contentTypeFor(rel);
   // UTF-8 text is embedded directly; binary assets (wasm, images, fonts) are base64 and

@@ -9,20 +9,22 @@ including a Rune/WASM build.
 
 A front-end tree must contain:
 
-- `index.html` — the landing page (`GET /`, served with `Cache-Control: no-store` and the shell CSP)
-- `app/index.html` — the app shell, served at `/app`, `/app/*`, `/explore`, `/publish`, `/login`, and
-  `/v/<id>` (the last with a 404 status when the artifact is not viewable)
+- `app/index.html` — the live app shell, served by the server at `/`, `/app`, `/app/*`, `/explore`,
+  `/publish`, `/login`, and `/v/<id>` (the last with a 404 status when the artifact is not viewable).
+- `index.html` — the static demo landing page, served by `packages/web/worker.ts` at `vitrine.phall.io`
+  `/`; it is not embedded or served by a live server.
 
-Every other file under the tree is embedded and served on the app origin:
+Every other non-demo file under the tree is embedded and served on the app origin by the live server:
 
 - `/app/<file>` and any other existing path (e.g. `/app/run_bg.wasm`, `/favicon.svg`, `/llms.txt`) is
   served as a static asset with a content type derived from its extension
   (`packages/web/contract.ts`), for `GET` and `HEAD`.
-- `demo/**` is special: seeded demo artifacts are served under `/demo/a/…` with the sandbox CSP and
-  `Access-Control-Allow-Origin: *` (same as artifact content). Omit it if your front end has no offline
-  demo.
-- Unknown paths fall through to the SPA shell (`app/index.html`), with the shell CSP
-  (`default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; …`), so client-side routing works.
+- `index.html`, `landing.*` and `demo/**` are static-demo-only: the static demo worker serves them
+  (`demo/**` under `/demo/a/…` with the sandbox CSP and `Access-Control-Allow-Origin: *`), and `gen.ts`
+  leaves them out of the live server bundle. The live server returns 404 for them.
+- The shell is served with `Cache-Control: no-store` and the shell CSP
+  (`default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; …`); other paths 404 and the app renders
+  its own not-found view from the API.
 
 The front end talks to the server only over `/api/v1` (bearing `Authorization: Bearer vt_…` when
 signed in) plus `GET /api/v1/artifacts/:id/viewer` for the viewer frame. It can detect demo mode the same
@@ -51,7 +53,7 @@ VITRINE_WEB_DIST=/abs/path/to/my-frontend bun run --cwd packages/server gen
 `packages/web/dist` and restores the vanilla front end. Run `bun run --cwd packages/web verify` (or
 `verify <dir>`) in CI for any custom tree.
 
-The default front end (`packages/web`) remains the reference implementation: landing at `/`, `/app` SPA,
-viewer, publish, login, and a read-only browser-local demo backend for the $0 static deploy
-(`packages/web/worker.ts`; the `DEMO_PUBLISH` flag in `wrangler.jsonc` defaults to `false`, and any
-enabled demo writes stay in that browser's localStorage).
+The default front end (`packages/web`) remains the reference implementation: the live app shell at `/`
+and `/app`, viewer, publish, login, plus the static-demo landing and read-only browser-local demo backend
+for the $0 static deploy (`packages/web/worker.ts`; the `DEMO_PUBLISH` flag in `wrangler.jsonc` defaults
+to `false`, and any enabled demo writes stay in that browser's localStorage).

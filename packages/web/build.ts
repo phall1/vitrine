@@ -1,15 +1,16 @@
 #!/usr/bin/env bun
 // Builds the vitrine front end into dist/ — plain static files with no runtime dependencies.
 //
-//   dist/index.html        landing / install page            (GET /)
+//   dist/index.html        static demo landing / install page  (vitrine.phall.io GET / only)
 //   dist/landing.{js,css}
-//   dist/app/index.html    the single-page app shell          (GET /app/*, /v/*, /explore, /login)
+//   dist/app/index.html    live app shell                       (server GET /, /app/*, /v/*, /explore, /login, /publish)
 //   dist/app/{main.js,app.css}
-//   dist/demo/a/**         seeded demo artifacts (served sandboxed; also the landing preview)
+//   dist/demo/a/**         seeded static demo artifacts         (vitrine.phall.io GET /demo/*, sandboxed)
 //   dist/favicon.svg, llms.txt, ...
 //
-// The server embeds this folder (packages/server/scripts/gen.ts → src/generated/web.ts) so the
-// Worker carries its own UI. A different front end (a Rune/WASM build) can replace dist/ wholesale:
+// The live server embeds the app assets from this folder (packages/server/scripts/gen.ts →
+// src/generated/web.ts, excluding the static-demo-only landing and demo tree); the static demo
+// Worker serves dist/ directly. A different front end (a Rune/WASM build) can replace dist/ wholesale:
 // point VITRINE_WEB_DIST at a prebuilt directory; the contract is REQUIRED_FRONTEND_FILES in
 // contract.ts plus the JSON API under /api/v1 (see docs/FRONTEND.md).
 import { cpSync, mkdirSync, rmSync, statSync } from "node:fs";

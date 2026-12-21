@@ -17,7 +17,7 @@ interface BridgeConfig {
 const CODES: Record<string, string> = {
   read_only: "read_only",
   unauthorized: "unauthorized",
-  forbidden: "read_only",
+  forbidden: "forbidden",
   not_found: "not_found",
   payload_too_large: "too_large",
   invalid_request: "invalid",

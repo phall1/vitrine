@@ -4,8 +4,8 @@
 // from these functions. Nothing here imports Alchemy, Effect or Cloudflare, so
 // another org can vendor or import it at any dependency version.
 
-/** Paths left open to bearer clients and sandboxed content under the app host. */
-export const DEFAULT_ACCESS_BYPASS: readonly string[] = ["/api/*", "/mcp", "/a/*", "/demo/*"];
+/** Paths left open to bearer clients and sandboxed artifact content under the app host. */
+export const DEFAULT_ACCESS_BYPASS: readonly string[] = ["/api/*", "/mcp", "/a/*"];
 
 /** Split a comma-separated env value, trimming and dropping empties. */
 export const parseList = (value: string | undefined | null): string[] =>

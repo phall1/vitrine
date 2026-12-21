@@ -139,10 +139,10 @@ function renderRoute(): void {
       void renderExplore(view, seq);
       break;
     case "publish":
-      renderPublish(view, route);
+      renderPublish(view);
       break;
     case "login":
-      renderLogin(view, route);
+      renderLogin(view);
       break;
     default:
       view.append(noticeBlock("404", "Off the floor", "That page is not part of the exhibition.", [
@@ -183,7 +183,7 @@ function appHeader(route: Route): HTMLElement {
           class: "mode-chip",
           title: transport.writable
             ? "No server detected. Everything you publish stays in this browser (localStorage)."
-            : "No server detected. This demo is read-only: the sample pieces stay in this browser and publishing is disabled.",
+            : "No server detected. This demo is read-only: the sample collection is local to this browser and publishing is disabled.",
         },
         h("i", { "aria-hidden": "true" }),
         transport.writable ? "demo · local only" : "demo · read-only",
@@ -212,7 +212,7 @@ function appHeader(route: Route): HTMLElement {
   return h(
     "header",
     { class: "mast" },
-    h("a", { class: "brand", href: "/", "aria-label": "vitrine home" }, brandMark(), h("span", { class: "brand-word" }, "vitrine", h("b", null, "."))),
+    h("a", { class: "brand", href: "/app/", "aria-label": "vitrine collection" }, brandMark(), h("span", { class: "brand-word" }, "vitrine", h("b", null, "."))),
     h("nav", { class: "app-nav", "aria-label": "Primary" }, navLinks),
     h("div", { class: "who-box" }, who),
   );
@@ -410,7 +410,7 @@ async function renderExplore(view: HTMLElement, seq: number): Promise<void> {
     pageHead(
       "Public wing",
       ["On ", h("em", null, "view")],
-      "Artifacts their owners chose to make public — live, sandboxed, and safe to open.",
+      "Artifacts their owners chose to make public — each one served in a sandboxed frame.",
     ),
   );
   const host = h("div", { class: "list-host" }, skeletonGrid(4));
@@ -467,13 +467,13 @@ const SAMPLE_HTML = `<!doctype html>
 </body>
 </html>`;
 
-function renderPublish(view: HTMLElement, _route: Route): void {
+function renderPublish(view: HTMLElement): void {
   if (!transport.writable) {
     view.append(
       noticeBlock(
         "Read-only demo",
         "Publishing is off here",
-        "This is a local exhibition: the sample pieces stay in this browser and nothing is published. Serve vitrine on your own host, or sign in to a live server, to publish a page for an agent.",
+        "This demo is a local exhibition: the sample collection stays local to this browser and publishing is disabled. Run your own vitrine server to publish a page.",
         [
           ["Explore instead", "/app/explore"],
           ["Self-host", "https://github.com/phall1/vitrine"],
@@ -656,20 +656,24 @@ function showFormError(box: HTMLElement, message: string, focusEl?: HTMLElement)
 
 // ---- login ----
 
-function renderLogin(view: HTMLElement, _route: Route): void {
+function renderLogin(view: HTMLElement): void {
   if (transport.mode === "demo") {
     view.append(
       h(
         "section",
         { class: "login-card" },
         h("p", { class: "caps eyebrow" }, "Demo mode"),
-        h("h1", { class: "room-title" }, "You're already ", h("em", null, "in.")),
+        h(
+          "h1",
+          { class: "room-title" },
+          transport.writable ? ["You're already ", h("em", null, "in.")] : ["Nothing to ", h("em", null, "sign in to.")],
+        ),
         h(
           "p",
           { class: "lede" },
           transport.writable
             ? "This copy of vitrine is running entirely in your browser: there is no server to sign in to, and everything you publish is kept in this browser's localStorage. Deploy your own server to share real artifacts."
-            : "This copy of vitrine is a read-only exhibition running entirely in your browser: there is no server to sign in to, and the sample pieces stay in this browser's localStorage. Deploy your own server to publish real artifacts.",
+            : "This copy of vitrine is a read-only exhibition running entirely in your browser: there is no server to sign in to, and the sample collection is local to this browser. Deploy your own server to publish real artifacts.",
         ),
         h(
           "div",

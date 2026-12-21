@@ -17,7 +17,7 @@
  *   VITRINE_ACCESS_EMAILS       optional comma-separated emails allowed by Cloudflare Access
  *   VITRINE_ACCESS_DOMAINS      optional comma-separated email domains allowed by Access
  *   VITRINE_ACCESS_TEAM_DOMAIN  Zero Trust team domain (e.g. acme.cloudflareaccess.com)
- *   VITRINE_ACCESS_BYPASS       path globs open to bearer clients (default /api/*,/mcp,/a/*,/demo/*)
+ *   VITRINE_ACCESS_BYPASS       path globs open to bearer clients (default /api/*,/mcp,/a/*)
  *   VITRINE_ADMINS              admin principals (default: VITRINE_ACCESS_EMAILS)
  *   VITRINE_TRUST_IDENTITY_HEADER  reverse-proxy identity header to trust (any hoster)
  *

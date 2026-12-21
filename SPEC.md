@@ -125,10 +125,13 @@ evals/            eval harness: agents build artifacts via vitrine only; Playwri
 - Errors: `{error: code, message, ...}` with stable codes. Limits: 32 MiB/file, 64 MiB/version, 256 files.
 
 ## URLs
-- Landing/install page: `/` (static).
-- App: `/app` (my collection), `/app/explore` (public), `/app/publish`, `/app/login`, viewer at
-  `<APP_ORIGIN>/v/<id>` (or `/app/v/<id>`) — a client-rendered shell that reads `/api/v1`. `/explore`,
-  `/publish` and `/login` serve the same shell as aliases; `POST /logout` ends a session.
+- Live server: `/` and `/app` both serve the app shell (my collection); `/app/explore` (public),
+  `/app/publish`, `/app/login`, and the viewer at `<APP_ORIGIN>/v/<id>` (or `/app/v/<id>`) are the same
+  client-rendered shell reading `/api/v1`. `/explore`, `/publish` and `/login` are aliases; `POST /logout`
+  ends a session. Live servers are app-only: the static landing/install page and seeded demo artifacts
+  are not embedded or served there.
+- Static demo (`vitrine.phall.io`): landing/install page at `/`, the demo app at `/app/*`, and seeded demo
+  artifacts under `/demo/a/*`.
 - Raw content: `<CONTENT_ORIGIN or APP_ORIGIN>/a/<id>/<version|live>/<path>`.
 - `/favicon.ico`, `/favicon.svg` on both origins.
 - Every URL in a response uses `APP_ORIGIN` / `CONTENT_ORIGIN` (request origin when unset). Clients print
@@ -193,15 +196,16 @@ Recorded by the server implementation; docs/API.md is the detailed reference.
   request, recording them in wrangler's `d1_migrations` table so alchemy/wrangler-applied runs agree.
 - **Bundled text:** `docs/GUIDE.md` and migrations are compiled into `src/generated/assets.ts` by
   `bun run gen` (run by `dev`/`test`) so any bundler works without text loaders.
-- **Front end:** `packages/web` builds a static site to `dist/` (Bun.build): landing at `/`, the `/app`
-  SPA consuming `/api/v1` (and the viewer bootstrap endpoint), and four seeded demo artifacts under
-  `/demo/a/` (`vitrine-in-vitrine` is the self-portrait: the landing preview, and first in the demo
-  collection/explore). `bun run gen` embeds every file into `src/generated/web.ts` (text as UTF-8, binary
-  assets such as `.wasm`/images/fonts as base64); `VITRINE_WEB_DIST` can substitute any prebuilt tree that
-  passes `packages/web/contract.ts` (e.g. Rune/WASM), and any embedded non-demo asset is served statically
-  with its content type. The server serves the shell with `Cache-Control: no-store` and a strict CSP
-  (`script-src 'self' 'wasm-unsafe-eval'`), `/v/<id>` returns 404 status for artifacts the caller cannot
-  view, and `GET/HEAD` on SPA routes always serves the shell (the app renders 404s from the API).
+- **Front end:** `packages/web` builds a static site to `dist/` (Bun.build): the `/app` SPA consuming
+  `/api/v1` (and the viewer bootstrap endpoint), plus the static-demo-only landing at `/` and four seeded
+  demo artifacts under `/demo/a/` (`vitrine-in-vitrine` is the self-portrait: the landing preview, and
+  first in the demo collection/explore). `bun run gen` embeds the app assets — excluding `index.html`,
+  `landing.*` and `demo/**` — into `src/generated/web.ts` (text as UTF-8, binary assets such as
+  `.wasm`/images/fonts as base64); `VITRINE_WEB_DIST` can substitute any prebuilt tree that passes
+  `packages/web/contract.ts` (e.g. Rune/WASM), and any embedded static asset is served with its content
+  type. The live server serves the shell at `/`, `/app`, `/app/*`, `/explore`, `/publish`, `/login` and
+  `/v/<id>` with `Cache-Control: no-store` and a strict CSP (`script-src 'self' 'wasm-unsafe-eval'`);
+  `/v/<id>` returns 404 status for artifacts the caller cannot view (the app renders 404s from the API).
 - **Static demo deploy:** `packages/web/worker.ts` + `wrangler.jsonc` serve the same `dist/` from Workers
   Static Assets (free plan, no D1/R2) with SPA fallbacks and sandbox headers; `/api/v1/health` answers
   `{ok:false, demo:true, publish:<DEMO_PUBLISH>}`, so the app runs a browser-only backend (seeded demo

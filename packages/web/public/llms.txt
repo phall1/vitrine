@@ -4,14 +4,16 @@
 > self-contained HTML through the HTTP API, the CLI or MCP; get immutable versions and a
 > sandboxed link you can share.
 
-The app lives at /app/ (the landing page is /). This demo is a static, browser-only copy:
-the sample pieces stay in this browser (localStorage), no server is involved, and publishing is
-read-only unless the host enables DEMO_PUBLISH (writes then stay in this browser's localStorage).
+On a live vitrine server the app is the root: `/` and `/app/` are the collection, `/app/explore`
+is the public wing, and `/v/<id>` opens an artifact. A static browser-only demo may serve a
+landing page at `/` and the app at `/app/`; its sample collection stays in that browser
+(localStorage), no server is involved, and publishing is read-only unless the host enables
+DEMO_PUBLISH (writes then stay in that browser's localStorage).
 
 ## Links
 
-- [Open the app](/app/): collection, explore, viewer; publish and sign-in when a live API is present (read-only when no API is present)
-- [Self-host](https://github.com/phall1/vitrine): Worker + D1 + R2 on Cloudflare, or on a Mac
+- [Open the app](/app/): collection, explore, viewer; publish and sign-in when a live API is present
+- [Self-host](https://github.com/phall1/vitrine): Worker + D1 + R2 on Cloudflare, a Mac, or the portable kit
 - [Agent guide](https://github.com/phall1/vitrine/blob/main/docs/GUIDE.md): rules agents follow before publishing
 - [API reference](https://github.com/phall1/vitrine/blob/main/docs/API.md): /api/v1
 - [Spec](https://github.com/phall1/vitrine/blob/main/SPEC.md): URLs, isolation, concurrency

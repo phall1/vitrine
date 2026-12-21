@@ -156,14 +156,16 @@ Keys may contain `/` (URL-encode them).
 - With `CONTENT_ORIGIN` set: `/a/…` on the app host redirects to the content host; the content host serves nothing but `/a/…`.
 
 ## Web UI
-`/` is the landing/install page. The app is a static single-page front end at `/app` (collection),
-`/app/explore` (public), `/app/publish`, `/app/login`, and `/v/<id>?version=` (viewer; also `/app/v/<id>`).
-`/explore`, `/publish` and `/login` serve the same shell as aliases; sessions end with `POST /logout`.
-The app reads everything from `/api/v1`, including `GET /artifacts/:id/viewer` for the viewer frame.
-When no live API answers `/api/v1/health`, the same front end runs in browser-only demo mode (static
-deploy: `packages/web/worker.ts`). The demo is read-only by default (`DEMO_PUBLISH=false`): publish and
-visibility controls are hidden and the demo transport refuses writes. Enabling `DEMO_PUBLISH` permits
-browser-local writes in localStorage only; nothing is sent to a server.
+A live server is app-only: `/` and `/app` serve the app shell (collection), with `/app/explore` (public),
+`/app/publish`, `/app/login`, and `/v/<id>?version=` (viewer; also `/app/v/<id>`). `/explore`, `/publish`
+and `/login` serve the same shell as aliases; sessions end with `POST /logout`. The app reads everything
+from `/api/v1`, including `GET /artifacts/:id/viewer` for the viewer frame. The marketing landing page and
+seeded demo artifacts are not embedded or served by a live server.
+The static demo worker (`packages/web/worker.ts`, `vitrine.phall.io`) serves the landing page at `/`, the
+app at `/app/*`, and seeded demo artifacts under `/demo/*`; when no live API answers `/api/v1/health`, the
+same front end runs in browser-only demo mode. The demo is read-only by default (`DEMO_PUBLISH=false`):
+publish and visibility controls are hidden and the demo transport refuses writes. Enabling `DEMO_PUBLISH`
+permits browser-local writes in localStorage only; nothing is sent to a server.
 
 ## MCP
 `POST <APP_ORIGIN>/mcp`, streamable HTTP (stateless, JSON responses), `Authorization: Bearer vt_…`.

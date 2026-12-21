@@ -1,11 +1,12 @@
-// Web surface: the static front end (packages/web/dist, embedded by scripts/gen.ts) plus the
-// session login/logout endpoints. `/` is the landing/install page, `/app/*` is the single-page app,
-// and `/explore`, `/login`, `/v/:id` serve the same app shell for compatibility with shared links.
+// Web surface: the live app shell (embedded by scripts/gen.ts) plus the session login/logout
+// endpoints. A server is app-only: `/`, `/app/*`, `/explore`, `/login`, `/publish` and `/v/:id`
+// all serve the single-page app. The marketing landing page and seeded demo artifacts belong to
+// the static demo worker (packages/web/worker.ts, vitrine.phall.io); they are not served here.
 // Everything the app displays comes from /api/v1 — no data is rendered into the shell server-side.
 import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { SESSION_COOKIE, SESSION_PREFIX, assertSameOrigin, authMiddleware, principalForToken } from "./auth";
-import { CONTENT_CSP, appOrigin, contentOrigin } from "./content";
+import { appOrigin, contentOrigin } from "./content";
 import type { AppEnv } from "./env";
 import { WEB_ASSETS } from "./generated/web";
 import { canView, getArtifact } from "./store";
@@ -45,7 +46,7 @@ function noStoreHtmlHeaders(c: Context<AppEnv>): Headers {
   return headers;
 }
 
-type AssetKind = "html" | "static" | "demo";
+type AssetKind = "html" | "static";
 
 /** Embedded assets are text, or base64 for binary files (wasm, images, fonts). */
 export function decodeAssetBody(asset: { body: string; encoding?: string }): string | Uint8Array {
@@ -55,26 +56,14 @@ export function decodeAssetBody(asset: { body: string; encoding?: string }): str
 function serveAsset(c: Context<AppEnv>, path: string, kind: AssetKind, status = 200): Response {
   const asset = WEB_ASSETS[path];
   if (!asset) return c.json({ error: "not_found", message: "not found" }, 404);
-  let headers: Headers;
-  if (kind === "html") {
-    headers = noStoreHtmlHeaders(c);
-  } else if (kind === "demo") {
-    headers = new Headers({
-      "Content-Type": asset.content_type,
-      "Content-Security-Policy": CONTENT_CSP,
-      "X-Content-Type-Options": "nosniff",
-      "Referrer-Policy": "no-referrer",
-      "Access-Control-Allow-Origin": "*",
-      "Cross-Origin-Resource-Policy": "cross-origin",
-      "Cache-Control": "public, max-age=300",
-    });
-  } else {
-    headers = new Headers({
-      "Content-Type": asset.content_type,
-      "X-Content-Type-Options": "nosniff",
-      "Cache-Control": "public, max-age=300",
-    });
-  }
+  const headers =
+    kind === "html"
+      ? noStoreHtmlHeaders(c)
+      : new Headers({
+          "Content-Type": asset.content_type,
+          "X-Content-Type-Options": "nosniff",
+          "Cache-Control": "public, max-age=300",
+        });
   const body = decodeAssetBody(asset);
   return new Response(c.req.method === "HEAD" ? null : body, { status, headers });
 }
@@ -107,12 +96,12 @@ ui.use("*", authMiddleware);
 
 // ---- static front end (app origin only; the content host is filtered in index.ts) ----
 
-/** Any embedded asset except the two HTML entry points (served explicitly) and demo/** (served sandboxed). */
+/** Any embedded asset except the app shell HTML entry point (served explicitly). */
 const isStaticWebAsset = (path: string): boolean =>
-  !!WEB_ASSETS[path] && path !== "index.html" && path !== "app/index.html" && !path.startsWith("demo/");
+  !!WEB_ASSETS[path] && path !== "app/index.html";
 
-// Front-end-build agnostic static serving: whatever the embedded tree ships (vanilla JS/CSS,
-// a Rune/WASM bundle, fonts, images) is served here; unknown paths fall through to the SPA shell.
+// Front-end-build agnostic static serving: whatever the embedded app tree ships (vanilla JS/CSS,
+// a Rune/WASM bundle, fonts, images) is served here; SPA routes below serve the explicit shell.
 ui.use("*", async (c, next) => {
   if (c.req.method === "GET" || c.req.method === "HEAD") {
     let path = "";
@@ -128,21 +117,11 @@ ui.use("*", async (c, next) => {
   await next();
 });
 
-ui.on(["GET", "HEAD"], "/", (c) => serveAsset(c, "index.html", "html"));
-ui.on(["GET", "HEAD"], "/demo/*", (c) => {
-  let path = new URL(c.req.url).pathname.replace(/^\/+/, "");
-  if (path.endsWith("/")) path += "index.html";
-  if (!WEB_ASSETS[path] && WEB_ASSETS[`${path}/index.html`]) path += "/index.html";
-  return serveAsset(c, path, "demo");
-});
-
 // ---- app shell (SPA routes) ----
 
-ui.on(["GET", "HEAD"], "/app", (c) => shell(c));
-ui.on(["GET", "HEAD"], "/app/*", (c) => shell(c));
-ui.on(["GET", "HEAD"], "/explore", (c) => shell(c));
-ui.on(["GET", "HEAD"], "/publish", (c) => shell(c));
-ui.on(["GET", "HEAD"], "/login", (c) => shell(c));
+for (const path of ["/", "/app", "/app/*", "/explore", "/publish", "/login"]) {
+  ui.on(["GET", "HEAD"], path, (c) => shell(c));
+}
 
 // The SPA fetches /api/v1/artifacts/:id/viewer to render; check visibility here so private and
 // missing artifacts still answer 404 to a direct navigation (and to link unfurlers).

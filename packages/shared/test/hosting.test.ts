@@ -28,6 +28,7 @@ describe("hosting descriptors", () => {
   });
 
   test("vitrineAccessApps builds an allow app and a bypass app on machine paths", () => {
+    expect(DEFAULT_ACCESS_BYPASS).toEqual(["/api/*", "/mcp", "/a/*"]);
     const apps = vitrineAccessApps({ hostname: "v.example.test", emails: ["a@x.test"], domains: ["y.test"] });
     expect(apps.allow).toMatchObject({
       name: "vitrine — v.example.test",

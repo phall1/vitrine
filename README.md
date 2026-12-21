@@ -16,9 +16,10 @@ Rune/WASM build. See [docs/HOSTING.md](docs/HOSTING.md) and [docs/FRONTEND.md](d
 - Optimistic concurrency on every write (`base_version`), atomic exact-text edits, rollback, history.
 - Per-artifact storage for artifacts (`window.vitrine.storage`) via a postMessage bridge.
 - Visibility: `private` / `unlisted` / `public`.
-- Web UI: landing/install page at `/`, the app at `/app` (collection, explore, viewer, publish, sign-in).
-  A read-only hosted demo runs at <https://vitrine.phall.io/app/> entirely in the browser (free static
-  deploy; publishing is flagged off with `DEMO_PUBLISH=false` and the sample pieces stay in localStorage).
+- Web UI: a live server is app-only — `/` and `/app/` serve the collection, with explore, viewer, publish
+  and sign-in from the same shell. A read-only static demo runs at <https://vitrine.phall.io/> (landing at
+  `/`, app at `/app/`), entirely in the browser (free static deploy; publishing is flagged off with
+  `DEMO_PUBLISH=false` and the sample collection stays local to each browser).
 
 ## Use it from an agent
 
@@ -91,7 +92,7 @@ and Cloudflare Access login federation. Optional knobs:
   domain (recommended when hosting artifacts from people you don't trust).
 - `VITRINE_ACCESS_EMAILS=a@example.com,b@example.com`: named humans allowed to sign in (combine with or
   use instead of `VITRINE_ACCESS_DOMAINS`). Leave both unset to deploy without Access (bearer/login only).
-- `VITRINE_ACCESS_BYPASS=/api/*,/mcp,/a/*,/demo/*`: paths left open to bearer clients and sandboxed
+- `VITRINE_ACCESS_BYPASS=/api/*,/mcp,/a/*`: paths left open to bearer clients and sandboxed
   content under the same host (default shown; set empty to protect everything with Access). People signed
   in to Access still resolve from their `CF_Authorization` cookie on these paths.
 - `VITRINE_ADMINS=...`: admin principals (defaults to the Access emails).
@@ -128,9 +129,14 @@ Design and contract: [SPEC.md](SPEC.md), [docs/HOSTING.md](docs/HOSTING.md), [do
 
 Deploy the static browser-only demo (Workers Static Assets, no D1/R2/paid plan):
 ```sh
-cd packages/web && bun run build
-bun run --cwd packages/web deploy:demo             # custom domain vitrine.phall.io
+bun run --cwd packages/web deploy:demo             # builds dist/ and deploys vitrine.phall.io via Wrangler
 ```
+
+This repo has no GitHub Actions workflows. The static demo deploys only when someone runs `deploy:demo`
+with Cloudflare credentials. Managed live instances are deployed by the repo that operates them: for
+example `no-phux/ops` pins this repo as a submodule, and its GitHub Actions workflow runs
+`alchemy deploy` on push to `main`, so a vitrine change goes live there after the submodule pointer is
+bumped and merged. Self-hosted instances deploy when you run the `infra:*` hoster commands.
 
 ## License
 

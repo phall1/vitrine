@@ -405,9 +405,9 @@ describe("artifact lifecycle", () => {
     const mine = await call("GET", "/api/v1/artifacts?scope=mine", { headers: ts });
     expect(mine.status).toBe(200);
     expect(mine.text).toContain("Lifecycle");
-    const landing = await call("GET", "/", { headers: ts });
-    expect(landing.status).toBe(200);
-    expect(landing.text).toContain('href="/app/"');
+    const root = await call("GET", "/", { headers: ts });
+    expect(root.status).toBe(200);
+    expect(root.text).toContain('src="/app/main.js"');
   });
 
   test("delete is soft and hides everything", async () => {
@@ -623,42 +623,29 @@ describe("host split (CONTENT_ORIGIN set)", () => {
   });
 });
 
-describe("web surface: landing, app shell, static assets", () => {
-  test("landing at /, app shell at /app and aliases, demo assets sandboxed", async () => {
-    const landing = await call("GET", "/");
-    expect(landing.status).toBe(200);
-    expect(landing.headers.get("content-type")).toContain("text/html");
-    expect(landing.headers.get("content-security-policy")).toContain("default-src 'none'");
-    expect(landing.headers.get("x-frame-options")).toBe("DENY");
-    expect(landing.text).toContain('href="/app/"');
-    expect(landing.text).toContain("/landing.js");
-    expect(landing.text).not.toContain("Lifecycle");
-
-    const shell = await call("GET", "/app/");
-    expect(shell.status).toBe(200);
-    expect(shell.text).toContain('src="/app/main.js"');
-    expect(shell.headers.get("x-frame-options")).toBe("DENY");
-    // same-origin keeps browsers sending a real Origin on the login/logout form POSTs
-    expect(shell.headers.get("referrer-policy")).toBe("same-origin");
-    expect(shell.headers.get("content-security-policy")).toContain("script-src 'self'");
-    expect(shell.headers.get("content-security-policy")).toContain("frame-src 'self'");
-    for (const p of ["/app", "/app/explore", "/app/publish", "/app/v/anything", "/explore", "/login", "/publish"]) {
-      expect({ p, status: (await call("GET", p)).status }).toEqual({ p, status: 200 });
+describe("web surface: app-only server shell, aliases, static assets", () => {
+  test("server root and aliases serve the app shell; landing/demo stay static-demo-only", async () => {
+    for (const p of ["/", "/app", "/app/explore", "/app/publish", "/app/v/anything", "/explore", "/login", "/publish"]) {
+      const shell = await call("GET", p);
+      expect({ p, status: shell.status }).toEqual({ p, status: 200 });
+      expect(shell.headers.get("content-type")).toContain("text/html");
+      expect(shell.headers.get("content-security-policy")).toContain("default-src 'none'");
+      expect(shell.headers.get("content-security-policy")).toContain("script-src 'self'");
+      expect(shell.headers.get("content-security-policy")).toContain("frame-src 'self'");
+      expect(shell.headers.get("x-frame-options")).toBe("DENY");
+      // same-origin keeps browsers sending a real Origin on the login/logout form POSTs
+      expect(shell.headers.get("referrer-policy")).toBe("same-origin");
+      expect(shell.text).toContain('src="/app/main.js"');
+      expect(shell.text).not.toContain("/landing.js");
+      expect(shell.text).not.toContain("Lifecycle");
     }
     expect((await call("GET", "/app/main.js")).headers.get("content-type")).toContain("javascript");
     expect((await call("GET", "/app/app.css")).headers.get("content-type")).toContain("text/css");
-    expect((await call("GET", "/landing.js")).status).toBe(200);
-    expect((await call("GET", "/landing.css")).status).toBe(200);
     expect((await call("GET", "/llms.txt")).text).toContain("vitrine");
     expect((await call("GET", "/nope")).status).toBe(404);
-
-    const demo = await call("GET", "/demo/a/tide-chart/index.html");
-    expect(demo.status).toBe(200);
-    expect(demo.headers.get("content-security-policy")).toBe(SANDBOX_CSP);
-    expect(demo.headers.get("x-content-type-options")).toBe("nosniff");
-    expect(demo.text).toContain("Tide");
-    for (const slug of ["field-notes", "palindrome"]) {
-      expect((await call("GET", `/demo/a/${slug}/index.html`)).status).toBe(200);
+    // Landing page and seeded demo artifacts are only in the static demo worker, never live.
+    for (const p of ["/landing.js", "/landing.css", "/demo/a/tide-chart/index.html", "/demo/a/vitrine-in-vitrine/index.html"]) {
+      expect({ p, status: (await call("GET", p)).status }).toEqual({ p, status: 404 });
     }
   });
 });
