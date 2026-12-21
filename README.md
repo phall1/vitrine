@@ -17,7 +17,8 @@ Rune/WASM build. See [docs/HOSTING.md](docs/HOSTING.md) and [docs/FRONTEND.md](d
 - Per-artifact storage for artifacts (`window.vitrine.storage`) via a postMessage bridge.
 - Visibility: `private` / `unlisted` / `public`.
 - Web UI: landing/install page at `/`, the app at `/app` (collection, explore, viewer, publish, sign-in).
-  A live hosted demo runs at <https://vitrine.phall.io/app/> entirely in the browser (free static deploy).
+  A read-only hosted demo runs at <https://vitrine.phall.io/app/> entirely in the browser (free static
+  deploy; publishing is flagged off with `DEMO_PUBLISH=false` and the sample pieces stay in localStorage).
 
 ## Use it from an agent
 

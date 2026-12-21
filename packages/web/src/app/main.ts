@@ -160,13 +160,12 @@ function appHeader(route: Route): HTMLElement {
     explore: "/app/explore",
     publish: "/app/publish",
   };
-  const navLinks = (
-    [
-      ["Collection", "/app/"],
-      ["Explore", "/app/explore"],
-      ["Publish", "/app/publish"],
-    ] as const
-  ).map(([label, href]) =>
+  const navItems: [string, string][] = [
+    ["Collection", "/app/"],
+    ["Explore", "/app/explore"],
+  ];
+  if (transport.writable) navItems.push(["Publish", "/app/publish"]);
+  const navLinks = navItems.map(([label, href]) =>
     h("a", { href, class: `nav-link${active[route.name] === href ? " on" : ""}` }, label),
   );
   const guideHref =
@@ -180,9 +179,14 @@ function appHeader(route: Route): HTMLElement {
     who = [
       h(
         "span",
-        { class: "mode-chip", title: "No server detected. Everything you publish stays in this browser (localStorage)." },
+        {
+          class: "mode-chip",
+          title: transport.writable
+            ? "No server detected. Everything you publish stays in this browser (localStorage)."
+            : "No server detected. This demo is read-only: the sample pieces stay in this browser and publishing is disabled.",
+        },
         h("i", { "aria-hidden": "true" }),
-        "demo · local only",
+        transport.writable ? "demo · local only" : "demo · read-only",
       ),
     ];
   } else if (me) {
@@ -373,8 +377,16 @@ async function renderCollection(view: HTMLElement, seq: number): Promise<void> {
             "div",
             null,
             h("h2", { class: "empty-title" }, "The case is empty."),
-            h("p", { class: "lede" }, "Publish a self-contained HTML page and it will appear here, in a sandboxed frame, with a link you can share."),
-            h("div", { class: "row-actions" }, h("a", { class: "btn btn-primary", href: "/app/publish" }, "Publish a page")),
+            h(
+              "p",
+              { class: "lede" },
+              transport.writable
+                ? "Publish a self-contained HTML page and it will appear here, in a sandboxed frame, with a link you can share."
+                : "There is nothing in this local preview yet.",
+            ),
+            transport.writable
+              ? h("div", { class: "row-actions" }, h("a", { class: "btn btn-primary", href: "/app/publish" }, "Publish a page"))
+              : null,
             transport.mode === "live" ? quickstartBlock() : null,
           ),
         ),
@@ -456,6 +468,20 @@ const SAMPLE_HTML = `<!doctype html>
 </html>`;
 
 function renderPublish(view: HTMLElement, _route: Route): void {
+  if (!transport.writable) {
+    view.append(
+      noticeBlock(
+        "Read-only demo",
+        "Publishing is off here",
+        "This is a local exhibition: the sample pieces stay in this browser and nothing is published. Serve vitrine on your own host, or sign in to a live server, to publish a page for an agent.",
+        [
+          ["Explore instead", "/app/explore"],
+          ["Self-host", "https://github.com/phall1/vitrine"],
+        ],
+      ),
+    );
+    return;
+  }
   if (transport.mode === "live" && !me) {
     view.append(
       noticeBlock(
@@ -641,13 +667,15 @@ function renderLogin(view: HTMLElement, _route: Route): void {
         h(
           "p",
           { class: "lede" },
-          "This copy of vitrine is running entirely in your browser: there is no server to sign in to, and everything you publish is kept in this browser's localStorage. Deploy your own server to share real artifacts.",
+          transport.writable
+            ? "This copy of vitrine is running entirely in your browser: there is no server to sign in to, and everything you publish is kept in this browser's localStorage. Deploy your own server to share real artifacts."
+            : "This copy of vitrine is a read-only exhibition running entirely in your browser: there is no server to sign in to, and the sample pieces stay in this browser's localStorage. Deploy your own server to publish real artifacts.",
         ),
         h(
           "div",
           { class: "row-actions" },
           h("a", { class: "btn btn-primary", href: "/app/" }, "Open the collection"),
-          h("a", { class: "btn btn-ghost", href: "/app/publish" }, "Publish a page"),
+          transport.writable ? h("a", { class: "btn btn-ghost", href: "/app/publish" }, "Publish a page") : null,
           h("a", { class: "btn btn-ghost", href: "https://github.com/phall1/vitrine", target: "_blank", rel: "noopener" }, "Self-host ↗"),
         ),
       ),
@@ -824,9 +852,9 @@ function viewerPage(data: ViewerData): HTMLElement {
     navigate(`/app/v/${encodeURIComponent(artifact.id)}${next === live ? "" : `?version=${encodeURIComponent(next)}`}`);
   });
 
-  // visibility (owners) or static pill
+  // visibility (owners, writable surfaces) or static pill
   let visControl: HTMLElement;
-  if (viewer.isOwner) {
+  if (viewer.isOwner && transport.writable) {
     const visSelect = h(
       "select",
       { class: "plate-select", "aria-label": "Visibility", title: "Visibility" },

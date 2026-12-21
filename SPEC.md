@@ -204,5 +204,8 @@ Recorded by the server implementation; docs/API.md is the detailed reference.
   view, and `GET/HEAD` on SPA routes always serves the shell (the app renders 404s from the API).
 - **Static demo deploy:** `packages/web/worker.ts` + `wrangler.jsonc` serve the same `dist/` from Workers
   Static Assets (free plan, no D1/R2) with SPA fallbacks and sandbox headers; `/api/v1/health` answers
-  `{ok:false, demo:true}`, so the app runs a browser-only backend (seeded demo artifacts + pages published
-  by the visitor stored in localStorage and framed via blob: URLs) at zero cost.
+  `{ok:false, demo:true, publish:<DEMO_PUBLISH>}`, so the app runs a browser-only backend (seeded demo
+  artifacts kept in localStorage and framed via blob: URLs) at zero cost. The demo is read-only by
+  default: `DEMO_PUBLISH` in `wrangler.jsonc` is `false` (the publish/visibility write paths are hidden
+  and refused); if a host explicitly enables it (`1`/`true`/`yes`), visitor writes still stay in that
+  browser's localStorage and are never shared.

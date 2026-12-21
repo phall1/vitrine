@@ -3,7 +3,15 @@
 // the browser (demo transport), so this Worker only adds routing fallbacks and security headers.
 interface Env {
   ASSETS: { fetch(req: Request): Promise<Response> };
+  /**
+   * Feature flag for browser-local publishing in the static demo. Off unless explicitly
+   * "1"/"true"/"yes" (wrangler.jsonc sets "false"); demo writes always stay in localStorage.
+   */
+  DEMO_PUBLISH?: string;
 }
+
+export const demoPublishEnabled = (env: { DEMO_PUBLISH?: string }): boolean =>
+  /^(1|true|yes)$/i.test((env.DEMO_PUBLISH ?? "").trim());
 
 const SANDBOX = "allow-scripts allow-forms allow-popups allow-modals allow-downloads";
 const CONTENT_CSP = `sandbox ${SANDBOX}`;
@@ -42,10 +50,16 @@ export default {
     const path = url.pathname;
 
     // Health probe: answer JSON (instead of a 404 that logs a console error) so the app switches
-    // cleanly into browser demo mode. `ok:false` tells the client there is no live API here.
+    // cleanly into browser demo mode. `ok:false` tells the client there is no live API here;
+    // `publish` is the demo's write flag (off by default, read-only demo).
     if (path === "/api/v1/health") {
       const headers = { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
-      return new Response(req.method === "HEAD" ? null : JSON.stringify({ ok: false, demo: true }), { status: 200, headers });
+      return new Response(
+        req.method === "HEAD"
+          ? null
+          : JSON.stringify({ ok: false, demo: true, publish: demoPublishEnabled(env) }),
+        { status: 200, headers },
+      );
     }
 
     // Demo artifacts: static, sandboxed opaque origin, same isolation headers as /a/.

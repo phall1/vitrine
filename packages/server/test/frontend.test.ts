@@ -10,6 +10,7 @@ import {
   validateFrontendDir,
 } from "../../web/contract";
 import { decodeAssetBody } from "../src/ui";
+import worker, { demoPublishEnabled } from "../../web/worker";
 
 describe("front-end tree contract", () => {
   const withDir = (fn: (dir: string) => void) => {
@@ -64,5 +65,24 @@ describe("front-end tree contract", () => {
     const b64 = Buffer.from(bytes).toString("base64");
     expect(decodeAssetBody({ body: b64, encoding: "base64" })).toEqual(bytes);
     expect(decodeAssetBody({ body: "hello" })).toBe("hello");
+  });
+});
+
+describe("static demo publish flag", () => {
+  const health = async (vars: { DEMO_PUBLISH?: string }) => {
+    const env = {
+      ASSETS: { fetch: async () => new Response("missing", { status: 404 }) },
+      ...vars,
+    };
+    const res = await worker.fetch(new Request("https://demo.test/api/v1/health"), env);
+    return res.json();
+  };
+
+  test("defaults off and is enabled only by an explicit truthy DEMO_PUBLISH", async () => {
+    expect(await health({})).toEqual({ ok: false, demo: true, publish: false });
+    expect(await health({ DEMO_PUBLISH: "false" })).toEqual({ ok: false, demo: true, publish: false });
+    expect(await health({ DEMO_PUBLISH: "true" })).toEqual({ ok: false, demo: true, publish: true });
+    expect(demoPublishEnabled({ DEMO_PUBLISH: "1" })).toBe(true);
+    expect(demoPublishEnabled({ DEMO_PUBLISH: "yes" })).toBe(true);
   });
 });

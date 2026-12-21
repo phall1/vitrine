@@ -161,7 +161,9 @@ Keys may contain `/` (URL-encode them).
 `/explore`, `/publish` and `/login` serve the same shell as aliases; sessions end with `POST /logout`.
 The app reads everything from `/api/v1`, including `GET /artifacts/:id/viewer` for the viewer frame.
 When no live API answers `/api/v1/health`, the same front end runs in browser-only demo mode (static
-deploy: `packages/web/worker.ts`).
+deploy: `packages/web/worker.ts`). The demo is read-only by default (`DEMO_PUBLISH=false`): publish and
+visibility controls are hidden and the demo transport refuses writes. Enabling `DEMO_PUBLISH` permits
+browser-local writes in localStorage only; nothing is sent to a server.
 
 ## MCP
 `POST <APP_ORIGIN>/mcp`, streamable HTTP (stateless, JSON responses), `Authorization: Bearer vt_…`.

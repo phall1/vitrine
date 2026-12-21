@@ -1,5 +1,6 @@
 // Free static demo deploy for vitrine.phall.io.
-// Workers Static Assets only (no D1/R2/paid resources); the app runs in browser demo mode.
+// Workers Static Assets only (no D1/R2/paid resources); the app runs in read-only browser demo mode
+// (DEMO_PUBLISH=false: no visitor writes; the sample pieces stay in each browser's localStorage).
 // Deploy: bun run build && bunx wrangler deploy --config wrangler.jsonc
 {
   "$schema": "../server/node_modules/wrangler/config-schema.json",
@@ -13,5 +14,6 @@
     "html_handling": "none"
   },
   "routes": [{ "pattern": "vitrine.phall.io", "custom_domain": true }],
+  "vars": { "DEMO_PUBLISH": "false" },
   "observability": { "enabled": true }
 }

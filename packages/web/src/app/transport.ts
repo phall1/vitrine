@@ -67,6 +67,8 @@ export class ApiError extends Error {
 
 export interface Transport {
   mode: "live" | "demo";
+  /** Whether this surface accepts writes (publishing, visibility changes). Read-only demo mode is false. */
+  writable: boolean;
   whoami(): Promise<WhoAmI | null>;
   list(scope: "mine" | "public"): Promise<Artifact[]>;
   viewer(id: string, version?: string): Promise<ViewerData>;
@@ -142,6 +144,7 @@ const jsonInit = (method: string, body: unknown): RequestInit => ({
 export function liveTransport(): Transport {
   return {
     mode: "live",
+    writable: true,
     async whoami() {
       const res = await fetch("/api/v1/whoami");
       if (res.status === 401) return null;
@@ -270,9 +273,18 @@ function saveDemo(artifacts: DemoRecord[]): void {
   }
 }
 
-export function demoTransport(): Transport {
+/**
+ * Browser-only demo transport. Publishing is off unless the static host explicitly flags it on
+ * (`publish: true` in the demo health response); when enabled, writes stay in this browser's
+ * localStorage. The default is read-only so a public demo has no server-like write surface.
+ */
+export function demoTransport(options: { writable?: boolean } = {}): Transport {
+  const writable = options.writable === true;
   let records = loadDemo();
   const blobUrls = new Map<string, string>();
+
+  const readOnly = () =>
+    new ApiError("read_only", "This demo is read-only; publish on a live vitrine server.", 403);
 
   const srcFor = (record: DemoRecord, version: DemoVersion): string => {
     if (!version.html) return record.src ?? "/demo/a/tide-chart/index.html";
@@ -304,6 +316,7 @@ export function demoTransport(): Transport {
 
   return {
     mode: "demo",
+    writable,
     async whoami() {
       return { principal: DEMO_OWNER, via: "demo", admin: false };
     },
@@ -336,12 +349,13 @@ export function demoTransport(): Transport {
         src,
         sandbox: SANDBOX,
         // Demo pages are static files / blob URLs without the server-injected bridge shim.
-        viewer: { id: null, isOwner: true, canWrite: true },
+        viewer: { id: null, isOwner: writable, canWrite: writable },
         vn: "",
         urls: { viewer: `${location.origin}/app/v/${record.id}`, raw: src },
       };
     },
     async publish(input) {
+      if (!writable) throw readOnly();
       const id = crypto.randomUUID();
       const vid = versionId();
       const now = new Date().toISOString();
@@ -363,6 +377,7 @@ export function demoTransport(): Transport {
       return { id };
     },
     async patch(id, patch) {
+      if (!writable) throw readOnly();
       const record = records.find((r) => r.id === id);
       if (!record) throw new ApiError("not_found", "No such artifact in this collection.", 404);
       if (patch.visibility) record.visibility = patch.visibility;
@@ -385,8 +400,10 @@ export async function createTransport(): Promise<Transport> {
     const res = await fetch("/api/v1/health", { headers: { accept: "application/json" }, signal: controller.signal });
     clearTimeout(timer);
     if (res.ok && (res.headers.get("content-type") ?? "").includes("application/json")) {
-      const body = (await res.json()) as { ok?: boolean };
+      const body = (await res.json()) as { ok?: boolean; publish?: boolean };
       if (body && body.ok === true) return liveTransport();
+      // Static demo health advertises the DEMO_PUBLISH flag; anything but an explicit true is read-only.
+      return demoTransport({ writable: body?.publish === true });
     }
   } catch {
     // static host / offline: demo mode

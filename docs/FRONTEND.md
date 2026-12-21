@@ -52,4 +52,6 @@ VITRINE_WEB_DIST=/abs/path/to/my-frontend bun run --cwd packages/server gen
 `verify <dir>`) in CI for any custom tree.
 
 The default front end (`packages/web`) remains the reference implementation: landing at `/`, `/app` SPA,
-viewer, publish, login, and an in-browser demo backend for the $0 static deploy (`packages/web/worker.ts`).
+viewer, publish, login, and a read-only browser-local demo backend for the $0 static deploy
+(`packages/web/worker.ts`; the `DEMO_PUBLISH` flag in `wrangler.jsonc` defaults to `false`, and any
+enabled demo writes stay in that browser's localStorage).
