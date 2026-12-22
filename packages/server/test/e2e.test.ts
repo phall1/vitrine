@@ -598,7 +598,13 @@ describe("docs endpoints", () => {
   test("guide and openapi", async () => {
     const g = await call("GET", "/api/v1/guide");
     expect(g.headers.get("content-type")).toContain("text/markdown");
-    expect(g.text).toContain("base_version");
+    expect(g.text).toBe((await call("GET", "/llms.txt")).text);
+    expect(g.text).toContain(`curl -sS ${main.url}/api/v1/artifacts -H "Authorization: Bearer $VITRINE_TOKEN" -F file=@page.html`);
+    expect(g.text.length).toBeLessThan(4500);
+    expect((await call("GET", "/skill.md")).text).toEndWith(g.text);
+    const topics = /topic=NAME: (.*)/.exec(g.text)![1].split(", ");
+    for (const topic of topics) expect((await call("GET", `/api/v1/guide?topic=${topic}`)).text).toStartWith("## ");
+    expect((await call("GET", "/api/v1/guide?topic=all")).text).toContain("## Storage");
     const t = await call("GET", "/api/v1/guide?topic=concurrency");
     expect(t.status).toBe(200);
     expect(t.text.startsWith("## ")).toBe(true);

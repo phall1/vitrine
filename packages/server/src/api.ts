@@ -4,7 +4,7 @@ import { listAgents, revokeAgent } from "./agents";
 import { requireAdmin, requireAuth } from "./auth";
 import { SANDBOX, appOrigin, artifactUrls, contentOrigin, mintBridgeNonce, signSegment } from "./content";
 import type { AppEnv } from "./env";
-import { GUIDE_MD } from "./generated/assets";
+import { AGENTS_MD, GUIDE_MD } from "./generated/assets";
 import { openapi } from "./openapi";
 import { registerStorageRoutes, viewerInfo } from "./storage";
 import {
@@ -197,9 +197,10 @@ export function guideTopics(): GuideTopic[] {
     });
 }
 
-/** Full guide, or a single section by slug (prefix match allowed). */
+/** The short agent page (with {{ORIGIN}} unfilled), every topic ("all"), or one section by slug (prefix match allowed). */
 export function guideText(topic?: string | null): string {
-  if (!topic) return GUIDE_MD;
+  if (!topic) return AGENTS_MD;
+  if (topic === "all") return GUIDE_MD;
   const t = topic.toLowerCase();
   const found = guideTopics().find((s) => s.slug === t) ?? guideTopics().find((s) => s.slug.startsWith(t));
   if (!found) {
@@ -211,7 +212,7 @@ export function guideText(topic?: string | null): string {
 }
 
 api.get("/guide", (c) => {
-  const text = guideText(c.req.query("topic"));
+  const text = guideText(c.req.query("topic")).replaceAll("{{ORIGIN}}", appOrigin(c));
   if (c.req.query("format") === "json") return c.json({ topics: guideTopics().map((s) => s.slug), text });
   return c.body(text, 200, { "Content-Type": "text/markdown; charset=utf-8" });
 });

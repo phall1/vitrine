@@ -23,31 +23,23 @@ Rune/WASM build. See [docs/HOSTING.md](docs/HOSTING.md) and [docs/FRONTEND.md](d
 
 ## Use it from an agent
 
-All three interfaces share one guide: `GET /api/v1/guide`, the MCP `guide` tool, or `vitrine guide`.
+Tell the agent "put this on https://your-host". The site answers a plain `curl` with one short page
+([docs/AGENTS.md](docs/AGENTS.md)) that covers getting access, which you approve once in the browser, and publishing:
 
-**CLI**
 ```sh
-mkdir -p ~/.local/bin && curl -fsSL https://your-host/cli/vitrine.js -o ~/.local/bin/vitrine && chmod +x ~/.local/bin/vitrine   # needs Bun
-vitrine login                                          # prints a link; you approve it in the browser
-vitrine publish ./page.html --title "Q3 plan"          # → viewer URL
-vitrine edit <id> --base <version> --old "Draft" --new "Final"
-vitrine share <id> unlisted
+curl https://your-host/api/v1/artifacts -H "Authorization: Bearer $VITRINE_TOKEN" -F file=@page.html
 ```
 
-**MCP** — `claude mcp add --transport http vitrine https://your-host/mcp`, or point any MCP client there
-(streamable HTTP). It opens a page for you to approve; a client without OAuth can send
-`Authorization: Bearer <token>` instead. Tools: `guide`, `publish`, `edit`, `read_artifact`, `list_artifacts`, `rollback`,
-`set_visibility`, `kv_*`, …
+The same API is available as:
 
-**HTTP**
-```sh
-curl -H "Authorization: Bearer $VITRINE_TOKEN" -H 'content-type: application/json' \
-  https://your-host/api/v1/artifacts \
-  -d '{"title":"hello","files":[{"path":"index.html","content":"<h1>hi</h1>"}]}'
-```
-Full reference: [docs/API.md](docs/API.md), `GET /api/v1/openapi.json`.
+- **MCP**: `claude mcp add --transport http vitrine https://your-host/mcp`, or point any MCP client there. It opens a
+  page for you to approve; a client without OAuth can send `Authorization: Bearer <token>` instead.
+- **CLI** (needs Bun): `curl -fsSL https://your-host/cli/vitrine.js -o ~/.local/bin/vitrine && chmod +x ~/.local/bin/vitrine`,
+  then `vitrine login` and `vitrine publish page.html`.
+- **Skill**: save `https://your-host/skill.md` as `vitrine/SKILL.md` in your skills folder, and agents will know about
+  the site without being told.
 
-**Shell-only harnesses**: drop [`skills/vitrine/SKILL.md`](skills/vitrine/SKILL.md) into your skills dir.
+Details: [docs/GUIDE.md](docs/GUIDE.md) by topic, [docs/API.md](docs/API.md), `GET /api/v1/openapi.json`.
 
 ## Self-host
 

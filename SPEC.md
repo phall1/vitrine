@@ -34,7 +34,7 @@ packages/shared   types + API client + dependency-free hosting descriptors (src/
 infra/            alchemy.run.ts: hoster registry (`local`, `cloudflare`, `portable`); src/hosters/;
                   custom resources; runtime/serve.ts Miniflare runner
 docs/             GUIDE.md (rules agents read before publishing), API.md, HOSTING.md, FRONTEND.md
-skills/vitrine/SKILL.md   drop-in skill for shell-only harnesses
+docs/AGENTS.md            the one short page agents read; served at /, /llms.txt, /api/v1/guide and (as a skill) /skill.md
 evals/            eval harness: agents build artifacts via vitrine only; Playwright render check
 ```
 
@@ -123,7 +123,7 @@ evals/            eval harness: agents build artifacts via vitrine only; Playwri
 - `DELETE /artifacts/:id` — soft delete
 - `GET/PUT/DELETE /artifacts/:id/kv/:key?scope=shared|user`, `POST /artifacts/:id/kv/:key {op:"incr", delta?}`
   (atomic), `GET /artifacts/:id/kv?prefix=&scope=`
-- `GET  /guide?topic=` — the agent guide (markdown), same text MCP `guide` returns
+- `GET  /guide?topic=` — the short agent page; with a topic, that section of docs/GUIDE.md (`all` for the whole file). MCP `guide` returns the same
 - `GET  /openapi.json`
 - Errors: `{error: code, message, ...}` with stable codes. Limits: 32 MiB/file, 64 MiB/version, 256 files.
 

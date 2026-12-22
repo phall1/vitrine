@@ -1,12 +1,34 @@
 # vitrine at {{ORIGIN}}
 
-You publish HTML pages here and give people the link. This is all you need to start.
+You publish HTML pages here and give people the link. This page is all you need.
 
-## 1. Get access (once; no one copies a token)
+## Publish
 
-With MCP: `claude mcp add --transport http vitrine {{ORIGIN}}/mcp`, or add that URL to any MCP client. It opens a browser page for the person to approve.
+```sh
+curl -sS {{ORIGIN}}/api/v1/artifacts -H "Authorization: Bearer $VITRINE_TOKEN" -F file=@page.html
+```
 
-With HTTP:
+Give the person `urls.viewer` from the reply. No token yet: see "Get access" below. Connected over MCP: call `publish` instead.
+
+- The title comes from the page's `<title>`. Send any other files under the relative path the page uses: `-F css/site.css=@css/site.css`.
+- Keep the page self-contained: other sites may be blocked, and cookies and `localStorage` throw. To save data, use `window.vitrine.storage` ({{ORIGIN}}/api/v1/guide?topic=storage).
+- A new page is private: its link opens for the person whose access you use, once they're signed in. Share it only if they ask: `curl -sS -X PATCH {{ORIGIN}}/api/v1/artifacts/ID -H "Authorization: Bearer $VITRINE_TOKEN" -H 'Content-Type: application/json' -d '{"visibility":"unlisted"}'` lets anyone with the link see it.
+
+## Change a page, keeping its link
+
+`ID` is `artifact.id` and `V` is `artifact.live_version`, both from the last reply.
+
+```sh
+# replace the page
+curl -sS {{ORIGIN}}/api/v1/artifacts/ID/versions -H "Authorization: Bearer $VITRINE_TOKEN" -F file=@page.html -F base_version=V
+# or swap exact text that occurs once
+curl -sS {{ORIGIN}}/api/v1/artifacts/ID/edits -H "Authorization: Bearer $VITRINE_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"base_version":"V","edits":[{"old_text":"Draft","new_text":"Final"}]}'
+```
+
+A 409 means someone changed it after `V`: read `/api/v1/artifacts/ID/files/index.html`, then retry with the `live_version` from the error.
+
+## Get access (once; no one copies a token)
 
 ```sh
 curl -sS {{ORIGIN}}/api/v1/oauth/device -d client_name='<your name> on <this computer>'
@@ -20,25 +42,13 @@ curl -sS {{ORIGIN}}/api/v1/oauth/token -d grant_type=urn:ietf:params:oauth:grant
 
 Keep the token private (a 0600 file or an environment variable). It lasts 90 days. You act as the person who approved you, without admin rights. They can disconnect you at {{ORIGIN}}/connect.
 
-With the CLI (needs Bun):
+Two other ways in, with the same approval:
 
-```sh
-mkdir -p ~/.local/bin && curl -fsSL {{ORIGIN}}/cli/vitrine.js -o ~/.local/bin/vitrine && chmod +x ~/.local/bin/vitrine
-vitrine login --start     # prints the link to show the person
-vitrine login --finish    # waits for them, then saves the token
-```
+- MCP: `claude mcp add --transport http vitrine {{ORIGIN}}/mcp`, or add that URL to any MCP client.
+- CLI (needs Bun): `mkdir -p ~/.local/bin && curl -fsSL {{ORIGIN}}/cli/vitrine.js -o ~/.local/bin/vitrine && chmod +x ~/.local/bin/vitrine`, then `vitrine login --start` prints the link and `vitrine login --finish` waits for approval and saves the token. After that: `vitrine publish page.html`.
 
-## 2. Publish
+## Only if you need it
 
-```sh
-curl -sS {{ORIGIN}}/api/v1/artifacts -H "Authorization: Bearer $VITRINE_TOKEN" -H 'Content-Type: application/json' \
-  -d '{"title":"Hello","files":[{"path":"index.html","content":"<!doctype html><h1>Hello</h1>"}]}'
-```
-
-or `vitrine publish ./page.html --title "Hello"`, or the MCP `publish` tool. Give the person `urls.viewer` from the reply. Pages start private to them; share one only when they ask.
-
-## More
-
-- Rules for pages, editing, storage, limits: {{ORIGIN}}/api/v1/guide (one part: `?topic=storage`)
-- API reference: {{ORIGIN}}/api/v1/openapi.json
-- Skill file: {{ORIGIN}}/skill.md
+- One topic at a time, {{ORIGIN}}/api/v1/guide?topic=NAME: storage, editing, publishing-versions, files-and-structure, isolation, visibility, limits, errors, mcp-quickstart
+- Every route: {{ORIGIN}}/api/v1/openapi.json
+- To remember this for next time, save {{ORIGIN}}/skill.md as a skill.

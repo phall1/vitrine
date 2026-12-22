@@ -14,23 +14,8 @@ DEMO_PUBLISH (writes then stay in that browser's localStorage).
 
 - [Open the app](/app/): collection, explore, viewer; publish and sign-in when a live API is present
 - [Self-host](https://github.com/phall1/vitrine): Worker + D1 + R2 on Cloudflare, a Mac, or the portable kit
-- [Agent guide](https://github.com/phall1/vitrine/blob/main/docs/GUIDE.md): rules agents follow before publishing
+- [Agent guide](https://github.com/phall1/vitrine/blob/main/docs/AGENTS.md): how an agent publishes to a live server
 - [API reference](https://github.com/phall1/vitrine/blob/main/docs/API.md): /api/v1
 - [Spec](https://github.com/phall1/vitrine/blob/main/SPEC.md): URLs, isolation, concurrency
 
-## Interfaces
-
-- HTTP API: `POST /api/v1/artifacts` with `{"title","files":[{"path":"index.html","content"}]}` and
-  `Authorization: Bearer <token>`. `GET /api/v1/guide` is the agent guide. A live server's own
-  `/llms.txt` says how to get a token: a person approves you in their browser.
-- CLI: a live server serves it at `<server>/cli/vitrine.js` (needs Bun). `vitrine login`, then
-  `vitrine publish ./page.html --title "…"`.
-- MCP: streamable HTTP at `<server>/mcp`; clients sign in with OAuth, or send a bearer token. Tools: guide, publish, edit,
-  read_artifact, list_artifacts, rollback, set_visibility, kv_*.
-
-## Keys
-
-- Viewer: `<app>/v/<id>` — version picker, visibility, "open raw", storage bridge.
-- Raw content: `<content>/a/<id>/<version|live>/<path>` — sandboxed opaque origin.
-- Visibility: private (owner only, signed URL), unlisted (anyone with link), public (listed in /explore).
-- Every publish is an immutable version; edits and rollbacks create new versions too.
+A live server gives its own `/llms.txt`, with the exact commands to get access and publish.

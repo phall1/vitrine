@@ -1,7 +1,7 @@
 # vitrine HTTP API (v1)
 
 Base: `<APP_ORIGIN>/api/v1`. JSON in and out. Machine-readable: `GET /api/v1/openapi.json`.
-Rules for agents (concurrency, sizes, isolation): `GET /api/v1/guide` ([GUIDE.md](GUIDE.md)).
+Rules for agents (concurrency, sizes, isolation): `GET /api/v1/guide` ([AGENTS.md](AGENTS.md); topics in [GUIDE.md](GUIDE.md)).
 
 ## Auth
 
@@ -114,7 +114,7 @@ All URLs use `APP_ORIGIN` / `CONTENT_ORIGIN`, which may differ from the address 
 ### Meta
 - `GET /health` → `{ok, version}`
 - `GET /whoami` → `{principal, via, admin}`
-- `GET /guide?topic=&format=json` → markdown (or `{topics, text}`)
+- `GET /guide?topic=&format=json` → markdown (or `{topics, text}`): the short agent page, one topic, or `topic=all`
 - `GET /openapi.json`
 
 ### Tokens (admin)
