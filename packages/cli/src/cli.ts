@@ -37,7 +37,6 @@ export function mainHelp(): string {
     "  Config: ~/.config/vitrine/config.json. Precedence: flags > env > config file.",
     "",
     "Typical flow:",
-    "  vitrine guide                                   # read the publishing rules once",
     "  vitrine publish ./page.html --title 'My page'   # create; prints id, version, viewer URL",
     "  vitrine edit ID --base VERSION --old 'x' --new 'y'",
     "  vitrine publish ./dir --id ID --base VERSION    # new version from a directory",

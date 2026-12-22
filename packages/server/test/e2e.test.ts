@@ -556,6 +556,44 @@ describe("multipart", () => {
   });
 });
 
+describe("publish a page with curl -F file=@page.html", () => {
+  const send = async (path: string, parts: [string, string | File][]) => {
+    const form = new FormData();
+    for (const [k, v] of parts) form.append(k, v);
+    const res = await fetch(`${main.url}/api/v1${path}`, { method: "POST", headers: { authorization: `Bearer ${alice}` }, body: form });
+    return { status: res.status, json: (await res.json()) as Json };
+  };
+  const page = (html: string, name = "page.html") => new File([html], name);
+
+  test("page.html becomes index.html, titled from <title>; an update goes to the same link", async () => {
+    const made = await send("/artifacts", [["file", page("<title>Q3 &amp;\n plan</title><h1>Draft</h1>")], ["img/a.svg", page("<svg/>", "x.svg")]]);
+    expect(made.status).toBe(201);
+    const { id, title, live_version } = made.json.artifact;
+    expect(title).toBe("Q3 & plan");
+    expect(Object.keys((await call("GET", `/api/v1/artifacts/${id}/files`, { token: alice })).json.files).sort()).toEqual(["img/a.svg", "index.html"]);
+
+    const noBase = await send(`/artifacts/${id}/versions`, [["file", page("<h1>Final</h1>")]]);
+    expect(noBase.status).toBe(400);
+    expect(noBase.json.message).toContain(`base_version=${live_version}`);
+
+    const next = await send(`/artifacts/${id}/versions`, [["file", page("<h1>Final</h1>", "other.HTM")], ["base_version", live_version]]);
+    expect(next.status).toBe(201);
+    expect(next.json.urls.viewer).toBe(made.json.urls.viewer);
+    expect(next.json.version.file_count).toBe(2);
+    expect(next.json.artifact.title).toBe("Q3 & plan");
+    expect((await call("GET", `/api/v1/artifacts/${id}/files/index.html`, { token: alice })).text).toBe("<h1>Final</h1>");
+  });
+
+  test("files keeps filenames, a given title wins, and errors name the working form", async () => {
+    const kept = await send("/artifacts", [["title", "Mine"], ["files", page("<title>Other</title>", "index.html")], ["files", page("<p>", "about.html")]]);
+    expect(kept.json.artifact.title).toBe("Mine");
+    expect(kept.json.version.file_count).toBe(2);
+    expect((await send("/artifacts", [["files", page("<p>")]])).json).toMatchObject({ error: "missing_index", message: expect.stringContaining("-F file=@page.html") });
+    const raw = await fetch(`${main.url}/api/v1/artifacts`, { method: "POST", headers: { authorization: `Bearer ${alice}` }, body: "<h1>raw</h1>" });
+    expect(((await raw.json()) as Json).message).toContain("-F file=@page.html");
+  });
+});
+
 describe("docs endpoints", () => {
   test("guide and openapi", async () => {
     const g = await call("GET", "/api/v1/guide");

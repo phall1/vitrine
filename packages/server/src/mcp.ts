@@ -9,10 +9,10 @@ export type ApiCall = (method: string, path: string, body?: unknown) => Promise<
 
 // Shared rules live here once (sent as server instructions) and in the guide; tool descriptions stay short.
 const RULES = [
-  "vitrine hosts HTML artifacts. Read the guide tool once before your first publish.",
+  "vitrine hosts HTML artifacts. To publish: call publish with files [{path: \"index.html\", content}], then give the user urls.viewer from the result. No other call is needed first.",
   "Pages: index.html required; relative paths for your own assets; no external network; they run sandboxed (no cookies/localStorage) and persist state with window.vitrine.storage.",
   "Concurrency: changes to an existing artifact take base_version = its live_version (required for publish and edit; optional for set_visibility and rollback). On 409 conflict, get_artifact and retry on the returned live_version.",
-  "Give the user urls.viewer from the response. URLs use the server's public origin, which may differ from the endpoint you call.",
+  "New artifacts are private (only the owner can open the link); share only when the user asks. Never build URLs yourself: the public origin may differ from the endpoint you call.",
   "Limits: 32 MiB per file, 64 MiB per version, 256 files; storage values 64 KiB.",
 ].join("\n");
 
@@ -55,8 +55,8 @@ export function buildMcpServer(call: ApiCall): McpServer {
   server.registerTool(
     "guide",
     {
-      description: "Read the vitrine publishing guide (markdown): rules, storage, URLs, errors. Read once before your first publish.",
-      inputSchema: { topic: z.string().optional().describe("Optional section slug; omit for the whole guide") },
+      description: "Details beyond these instructions, one topic at a time: storage, editing, errors, visibility, limits. Not needed for a plain publish.",
+      inputSchema: { topic: z.string().optional().describe("Section slug; omit for the short version with the topic list; \"all\" for everything") },
       annotations: { readOnlyHint: true },
     },
     async ({ topic }) => toResult(await call("GET", `/api/v1/guide${topic ? `?topic=${enc(topic)}` : ""}`)),

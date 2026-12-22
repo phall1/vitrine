@@ -18,6 +18,12 @@ const str = { type: "string" };
 const nullableStr = { type: ["string", "null"] };
 const body = (schema: unknown) => ({ required: true, content: json(schema) });
 const formOrJson = (schema: unknown) => ({ content: { "application/x-www-form-urlencoded": { schema }, ...json(schema) } });
+/** Publish bodies: JSON, or multipart with the same fields plus one part per file. */
+const publishBody = (schema: { type: string; required?: string[]; properties: Record<string, unknown> }) => {
+  const { files: _files, ...fields } = schema.properties;
+  const file = { type: "string", format: "binary", description: "The page: an .html file sent as `file` becomes index.html. Send other files under their path as the field name." };
+  return { required: true, content: { "multipart/form-data": { schema: { type: "object", properties: { file, ...fields } } }, ...json(schema) } };
+};
 
 const common = {
   "400": err("invalid_request | invalid_content_type | missing_index | base_version_required"),
@@ -35,7 +41,7 @@ export function openapi(server: string) {
       title: "vitrine API",
       version: "1",
       description:
-        "Artifact hosting for agents. All writes need `Authorization: Bearer <token>`; to get one, POST /oauth/device and have a person approve it (GET /api/v1 shows how). Read GET /api/v1/guide before publishing. Mutations of an existing artifact need base_version = live_version (409 conflict otherwise).",
+        "Artifact hosting for agents. All writes need `Authorization: Bearer <token>`; to get one, POST /oauth/device and have a person approve it (GET /api/v1 shows how). Mutations of an existing artifact need base_version = live_version (409 conflict otherwise).",
     },
     servers: [{ url: `${server}/api/v1` }],
     components: {
@@ -313,9 +319,9 @@ export function openapi(server: string) {
           },
         },
         post: {
-          summary: "Create an artifact (index.html required). JSON or multipart.",
+          summary: "Create an artifact. Shortest form: curl -F file=@page.html",
           parameters: [verboseParam],
-          requestBody: body({
+          requestBody: publishBody({
             type: "object",
             required: ["files"],
             properties: {
@@ -376,7 +382,7 @@ export function openapi(server: string) {
         post: {
           summary: "Publish a new version",
           parameters: [verboseParam],
-          requestBody: body({
+          requestBody: publishBody({
             type: "object",
             required: ["base_version"],
             properties: {

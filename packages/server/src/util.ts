@@ -36,7 +36,7 @@ export async function jsonBody(c: Context): Promise<Record<string, unknown>> {
   try {
     body = await c.req.json();
   } catch {
-    throw bad("request body must be valid JSON");
+    throw bad("request body must be valid JSON (to upload a file as it is, use multipart: curl -F file=@page.html)");
   }
   if (!body || typeof body !== "object" || Array.isArray(body)) throw bad("request body must be a JSON object");
   return body as Record<string, unknown>;

@@ -49,12 +49,24 @@ describe("cli against mock server", () => {
     const dir = tmp();
     writeFileSync(join(dir, "a.css"), "x");
     expect((await cli(["publish", dir])).code).toBe(2); // no index.html
-    expect((await cli(["publish", join(dir, "a.css"), "--id", "x"])).code).toBe(2); // no --base
     expect((await cli(["publish", join(dir, "a.css"), "--base", "v"])).code).toBe(2); // --base without --id
     const r = await cli(["publish", join(dir, "a.css"), "--id", "x", "--base", "v", "--mode", "weird"]);
     expect(r.code).toBe(2);
     expect((await cli(["edit", "x", "--base", "v", "--old", "a"])).code).toBe(2); // unpaired
-    expect((await cli(["edit", "x", "--old", "a", "--new", "b"])).code).toBe(2); // no base
+  });
+
+  test("a missing --base names the live version and the command to retry", async () => {
+    const cli = inProcessRunner(env);
+    const page = join(tmp(), "page.html");
+    writeFileSync(page, "<h1>a</h1>");
+    const { artifact, version } = (await cli(["publish", page, "--json"])).json;
+    const pub = await cli(["publish", page, "--id", artifact.id]);
+    expect(pub.code).toBe(2);
+    expect(pub.stderr).toContain(`vitrine publish ${page} --id ${artifact.id} --base ${version.id}`);
+    const edit = await cli(["edit", artifact.id, "--old", "a", "--new", "b"]);
+    expect(edit.code).toBe(2);
+    expect(edit.stderr).toContain(`--base ${version.id}`);
+    expect((await cli(["publish", page, "--id", "nope"])).stderr).toContain("no such artifact");
   });
 
   test("conflict output names the live version and a retry command", async () => {

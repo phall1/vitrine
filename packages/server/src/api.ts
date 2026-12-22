@@ -89,7 +89,13 @@ export function parseContentType(v: unknown, index: number): string | undefined 
 
 const META_FIELDS = new Set(["title", "icon", "label", "visibility", "base_version", "mode", "remove", "files", "file"]);
 
-/** Multipart: metadata as plain fields; each file part's path is its field name, or its filename for fields "files"/"file". */
+/** Path of a multipart file part: its field name, or its filename for "files"/"file". An HTML page sent as "file" is the entry point. */
+function partPath(name: string, filename: string): string {
+  if (name === "file" && /\.html?$/i.test(filename)) return "index.html";
+  return META_FIELDS.has(name) ? filename : name;
+}
+
+/** Multipart: metadata as plain fields, files as file parts (`curl -F file=@page.html -F img/a.png=@a.png`). */
 async function multipartBody(c: Context<AppEnv>): Promise<{ body: Record<string, unknown>; files: InputFile[] }> {
   const form = await c.req.formData();
   const body: Record<string, unknown> = {};
@@ -102,12 +108,21 @@ async function multipartBody(c: Context<AppEnv>): Promise<{ body: Record<string,
       continue;
     }
     const file = value as File;
-    const path = META_FIELDS.has(name) ? file.name : name;
-    files.push({ path, bytes: new Uint8Array(await file.arrayBuffer()) });
+    files.push({ path: partPath(name, file.name), bytes: new Uint8Array(await file.arrayBuffer()) });
   }
   if (remove.length) body.remove = remove;
   return { body, files };
 }
+
+/** The <title> of the uploaded index.html, cut to the title limit. */
+function pageTitle(files: InputFile[]): string | undefined {
+  const index = files.find((f) => f.path === "index.html");
+  const raw = index && /<title[^>]*>([^<]*)<\/title>/i.exec(new TextDecoder().decode(index.bytes))?.[1];
+  return raw ? decodeEntities(raw).replace(/\s+/g, " ").trim().slice(0, LIMITS.maxTitleLength) || undefined : undefined;
+}
+
+const ENTITIES: Record<string, string> = { lt: "<", gt: ">", quot: '"', "#39": "'", amp: "&" };
+const decodeEntities = (s: string) => s.replace(/&(lt|gt|quot|#39|amp);/g, (_, e: string) => ENTITIES[e]!);
 
 async function readPublishBody(c: Context<AppEnv>, required: boolean) {
   const ct = c.req.header("content-type") ?? "";
@@ -284,7 +299,7 @@ api.post("/artifacts", async (c) => {
   const { body, files } = await readPublishBody(c, true);
   const r = await createArtifact(c.env, {
     owner: auth.principal,
-    title: validateTitle(body.title) ?? "Untitled",
+    title: validateTitle(body.title) ?? pageTitle(files) ?? "Untitled",
     icon: validateIcon(body.icon) ?? "page",
     visibility: validateVisibility(body.visibility) ?? "private",
     label: validateLabel(body.label),

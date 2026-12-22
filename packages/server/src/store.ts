@@ -126,7 +126,7 @@ const tooLarge = (message: string, extra?: Record<string, unknown>) =>
 /** Checks whole-version invariants: index.html present, file count and total size limits. */
 export function validateFileMap(files: FileMap): number {
   const paths = Object.keys(files);
-  if (!files["index.html"]) throw new ApiError(400, "missing_index", "a version must contain index.html at its root");
+  if (!files["index.html"]) throw new ApiError(400, "missing_index", "a version needs index.html at its root; send the page with -F file=@page.html, or in JSON as path \"index.html\"");
   if (paths.length > LIMITS.maxFiles) throw tooLarge(`too many files (${paths.length} > ${LIMITS.maxFiles})`);
   const total = paths.reduce((n, p) => n + files[p].size, 0);
   if (total > LIMITS.maxVersionBytes) throw tooLarge(`version is ${total} bytes; limit is ${LIMITS.maxVersionBytes}`);
@@ -215,7 +215,7 @@ export function conflict(live: string | null): ApiError {
 
 export function requireBase(a: ArtifactRow, base: unknown): string {
   if (typeof base !== "string" || !base) {
-    throw new ApiError(400, "base_version_required", "base_version is required (optimistic concurrency)", {
+    throw new ApiError(400, "base_version_required", `base_version is required: send base_version=${a.live_version} to build on the live version`, {
       live_version: a.live_version,
     });
   }

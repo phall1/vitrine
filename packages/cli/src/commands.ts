@@ -76,15 +76,14 @@ function publishedSummary(res: unknown, verb: string, id?: string): string {
 
 const verboseOption = { type: "boolean", desc: "Include the full file manifest (sha256, sizes) in --json output" } as const;
 
-function requireBase(v: ParsedValues, id: string): string {
-  const base = str(v.base);
-  if (!base) {
-    throw new UsageError(
-      "--base VERSION is required when updating an artifact (optimistic concurrency)",
-      `Get the live version with: vitrine get ${id}`,
-    );
-  }
-  return base;
+/** The given --base, or a usage error that names the live version and the command to retry (`retry` precedes --base). */
+async function requireBase(ctx: Ctx, base: string | undefined, id: string, retry: string): Promise<string> {
+  if (base) return base;
+  const live = await liveVersion(ctx, id);
+  throw new UsageError(
+    `--base VERSION is required when updating an artifact; the live version is ${live}`,
+    `If you've seen that version, retry: ${retry} --base ${live}   (to read it first: vitrine cat ${id})`,
+  );
 }
 
 function readTextArg(ctx: Ctx, file: string): string {
@@ -318,7 +317,7 @@ const publish: CommandDef = {
       return;
     }
     ctx.artifactId = id;
-    const base = requireBase(v, id);
+    const base = await requireBase(ctx, str(v.base), id, `vitrine publish ${target} --id ${id}`);
     ctx.baseVersion = base;
     ctx.conflictHint = `Re-read the artifact (vitrine pull ${id} <dir> or vitrine cat ${id}), reapply your change, then retry: vitrine publish ${target} --id ${id} --base <live_version>`;
     const mode = (str(v.mode) ?? (coll.kind === "dir" ? "replace" : "patch")) as PublishMode;
@@ -399,7 +398,7 @@ const edit: CommandDef = {
       edits = olds.map((old_text, i) => ({ old_text, new_text: news[i]! }));
     }
     if (edits.length === 0) throw new UsageError("no edits given (use --old/--new or --edits)");
-    if (!base) base = requireBase(v, id!);
+    base = await requireBase(ctx, base, id!, `vitrine edit ${id} ...`);
     ctx.baseVersion = base;
     ctx.conflictHint = `Re-read the file (vitrine cat ${id}${path ? ` ${path}` : ""}), check your old text still matches, retry with --base <live_version>`;
     const res = await ctx.client().edit(
@@ -617,9 +616,9 @@ const rm: CommandDef = {
 
 const guide: CommandDef = {
   name: "guide",
-  summary: "Print the agent guide (rules for publishing), optionally one topic",
+  summary: "Print the short agent guide, or one topic (storage, editing, ...; 'all' for everything)",
   usage: "vitrine guide [topic]",
-  description: "Read this before publishing. Same text as the MCP `guide` tool and GET /api/v1/guide.",
+  description: "Not needed for a plain publish. Same text as the MCP `guide` tool and GET /api/v1/guide.",
   options: {},
   args: [0, 1],
   async run(ctx, [topic], _v) {
