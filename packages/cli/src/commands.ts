@@ -7,6 +7,7 @@ import {
   VitrineApiError,
   VitrineClient,
   artifactOf,
+  htmlTitle,
   listOf,
   nextCursor,
   urlsOf,
@@ -20,7 +21,7 @@ import {
   type Visibility,
 } from "@vitrine/shared";
 import { writeConfig, readConfig, type PendingLogin } from "./config";
-import { collect, htmlTitle, type Collection } from "./files";
+import { collect, type Collection } from "./files";
 import { AuthError, UsageError } from "./errors";
 import { str, strs, type OptionSpecs, type ParsedValues } from "./args";
 import type { Ctx } from "./context";
@@ -80,7 +81,7 @@ const shellQuote = (s: string) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replac
 
 /** `vitrine publish` for this target again, with the given flags kept (without --path a page would land on index.html). */
 function publishCommand(target: string, id: string, v: ParsedValues, flags: string[]): string {
-  const kept = flags.flatMap((f) => [str(v[f]) ?? strs(v[f])].flat().map((value) => ` --${f} ${shellQuote(value)}`));
+  const kept = flags.flatMap((f) => [str(v[f]) ?? strs(v[f])].flat().map((value) => ` --${f}=${shellQuote(value)}`));
   return `vitrine publish ${shellQuote(target)} --id ${id}${kept.join("")}`;
 }
 

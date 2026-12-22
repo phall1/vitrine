@@ -5,11 +5,12 @@ import { requireAdmin, requireAuth } from "./auth";
 import { SANDBOX, appOrigin, artifactUrls, contentOrigin, mintBridgeNonce, signSegment } from "./content";
 import type { AppEnv } from "./env";
 import { AGENTS_MD, GUIDE_MD } from "./generated/assets";
-import { htmlTitle } from "./html-title";
+import { htmlTitle } from "../../shared/src/html-title";
 import { openapi } from "./openapi";
 import { registerStorageRoutes, viewerInfo } from "./storage";
 import {
   type ArtifactRow,
+  type FileMap,
   type InputFile,
   type Version,
   type VersionRow,
@@ -90,8 +91,15 @@ export function parseContentType(v: unknown, index: number): string | undefined 
 
 const META_FIELDS = new Set(["title", "icon", "label", "visibility", "base_version", "mode", "remove", "files", "file"]);
 
+interface PublishBody {
+  body: Record<string, unknown>;
+  files: InputFile[];
+  /** The only HTML file sent as "file", still under its filename; see placePage. */
+  page?: InputFile;
+}
+
 /** Multipart: metadata as plain fields, files as file parts (`curl -F file=@page.html -F img/a.png=@a.png`). */
-async function multipartBody(c: Context<AppEnv>): Promise<{ body: Record<string, unknown>; files: InputFile[] }> {
+async function multipartBody(c: Context<AppEnv>): Promise<PublishBody> {
   const form = await c.req.formData();
   const body: Record<string, unknown> = {};
   const files: InputFile[] = [];
@@ -108,13 +116,17 @@ async function multipartBody(c: Context<AppEnv>): Promise<{ body: Record<string,
     files.push(input);
     if (name === "file" && /\.html?$/i.test(input.path)) pages.push(input);
   }
-  // One HTML page sent as "file" is the entry point, whatever it is called.
-  if (pages.length === 1 && !files.some((f) => f.path === "index.html")) pages[0]!.path = "index.html";
   if (remove.length) body.remove = remove;
-  return { body, files };
+  const page = pages.length === 1 && !files.some((f) => f.path === "index.html") ? pages[0] : undefined;
+  return { body, files, page };
 }
 
-async function readPublishBody(c: Context<AppEnv>, required: boolean) {
+/** One HTML page sent as "file" is the entry point, whatever it is called, unless it updates a file of that name. */
+function placePage({ page }: PublishBody, existing: FileMap = {}): void {
+  if (page && !existing[page.path]) page.path = "index.html";
+}
+
+async function readPublishBody(c: Context<AppEnv>, required: boolean): Promise<PublishBody> {
   const ct = c.req.header("content-type") ?? "";
   if (ct.startsWith("multipart/form-data")) return multipartBody(c);
   const body = await jsonBody(c, " (to upload a file as it is, use multipart: curl -F file=@page.html)");
@@ -287,10 +299,12 @@ api.get("/artifacts", async (c) => {
 
 api.post("/artifacts", async (c) => {
   const auth = requireAuth(c);
-  const { body, files } = await readPublishBody(c, true);
+  const sent = await readPublishBody(c, true);
+  placePage(sent);
+  const { body, files } = sent;
   const r = await createArtifact(c.env, {
     owner: auth.principal,
-    title: validateTitle(body.title) ?? htmlTitle(files.find((f) => f.path === "index.html")?.bytes) ?? "Untitled",
+    title: validateTitle(body.title) ?? htmlTitle(files.find((f) => f.path === "index.html")?.bytes, LIMITS.maxTitleLength) ?? "Untitled",
     icon: validateIcon(body.icon) ?? "page",
     visibility: validateVisibility(body.visibility) ?? "private",
     label: validateLabel(body.label),
@@ -419,13 +433,15 @@ api.get("/artifacts/:id/versions/:vid", async (c) => {
 api.post("/artifacts/:id/versions", async (c) => {
   const auth = requireAuth(c);
   const a = await loadOwned(c.env, c.req.param("id"), auth);
-  const { body, files } = await readPublishBody(c, false);
+  const sent = await readPublishBody(c, false);
+  const { body, files } = sent;
   const base = requireBase(a, body.base_version);
   const mode = body.mode ?? "patch";
   if (mode !== "patch" && mode !== "replace") throw bad('mode must be "patch" or "replace"');
   const remove = strList(body.remove, "remove");
   if (!files.length && !remove.length && mode === "patch") throw bad("nothing to publish: give files and/or remove");
   const baseVersion = await resolveVersion(c.env, a, base);
+  placePage(sent, mode === "patch" ? baseVersion.files : {});
   const hashed = await hashFiles(files);
   const r = await commitVersion(c.env, {
     artifact: a,

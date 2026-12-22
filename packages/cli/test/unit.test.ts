@@ -3,7 +3,7 @@ import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { VitrineApiError } from "@vitrine/shared";
 import { parseCommandArgs, splitCommand } from "../src/args";
-import { collect, encodeFile, htmlTitle, isText, listDir, singleFileTarget } from "../src/files";
+import { collect, encodeFile, isText, listDir, singleFileTarget } from "../src/files";
 import { configPath, resolveConfig, writeConfig } from "../src/config";
 import { AuthError, UsageError, exitCodeFor } from "../src/errors";
 import { fileEntries, parseEditsFile, safeJoin } from "../src/commands";
@@ -111,10 +111,6 @@ describe("file collection", () => {
     expect(isText(PNG)).toBe(false);
     expect(isText(new Uint8Array([0xff, 0xfe, 0x41]))).toBe(false);
     expect(encodeFile("a", new Uint8Array([0xc3, 0x28])).encoding).toBe("base64");
-  });
-  test("htmlTitle", () => {
-    expect(htmlTitle("<html><head><title>\n  A &amp; B </title>")).toBe("A & B");
-    expect(htmlTitle("<h1>none</h1>")).toBeUndefined();
   });
 });
 

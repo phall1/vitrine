@@ -100,19 +100,3 @@ export function checkLimits(files: CollectedFile[]): void {
 }
 
 const mib = (n: number) => `${(n / 1024 / 1024).toFixed(1)} MiB`;
-
-/** <title> of an HTML document, if any. */
-export function htmlTitle(html: string): string | undefined {
-  const m = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html);
-  const t = m?.[1]?.replace(/\s+/g, " ").trim();
-  return t ? decodeEntities(t) : undefined;
-}
-
-function decodeEntities(s: string): string {
-  return s
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&amp;/g, "&");
-}

@@ -10,7 +10,7 @@ curl -sS {{ORIGIN}}/api/v1/artifacts -H "Authorization: Bearer $VITRINE_TOKEN" -
 
 Give the person `urls.viewer` from the reply. Connected over MCP: call `publish` instead.
 
-No `$VITRINE_TOKEN`? Use the `token` in `~/.config/vitrine/config.json` if the `url` beside it is {{ORIGIN}}. Otherwise see "Get access" below.
+No `$VITRINE_TOKEN`? Use the `token` in `~/.config/vitrine/config.json` if the `url` beside it is {{ORIGIN}}; don't print it. Otherwise see "Get access" below.
 
 - The title comes from the page's `<title>`. Send any other files under the path the page uses, `-F css/site.css=@css/site.css`, and keep those paths relative (`css/site.css`, not `/css/site.css`).
 - Keep the page self-contained: other sites may be blocked, and cookies and `localStorage` throw. To save data, use `window.vitrine.storage` ({{ORIGIN}}/api/v1/guide?topic=storage).
@@ -42,7 +42,7 @@ Show the person `verification_uri_complete` and `user_code`, and ask them to ope
 curl -sS {{ORIGIN}}/api/v1/oauth/token -d grant_type=urn:ietf:params:oauth:grant-type:device_code -d device_code=<device_code>
 ```
 
-Save it for later sessions as `{"url":"{{ORIGIN}}","token":"<access_token>"}` in `~/.config/vitrine/config.json`, mode 0600 (the CLI uses the same file; don't replace one for another server). It lasts 90 days. You act as the person who approved you, without admin rights. They can disconnect you at {{ORIGIN}}/connect.
+Save it for later sessions as `{"url":"{{ORIGIN}}","token":"<access_token>"}` in `~/.config/vitrine/config.json`, mode 0600 (the CLI uses the same file). If that file is for another server, leave it and keep this token for the session only. It lasts 90 days. You act as the person who approved you, without admin rights. They can disconnect you at {{ORIGIN}}/connect.
 
 Two other ways in, with the same approval:
 
