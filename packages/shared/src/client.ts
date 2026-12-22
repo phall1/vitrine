@@ -1,6 +1,8 @@
 // Thin typed client over the vitrine HTTP API (SPEC.md "HTTP API").
 // Uses only global fetch, so it runs on Node >= 20, Bun, Deno and Workers.
 import type {
+  AccessGranted,
+  AccessRequest,
   ApiErrorBody,
   Artifact,
   CreateArtifactBody,
@@ -166,6 +168,17 @@ export class VitrineClient {
   }
   kvList(id: string, prefix?: string, opts?: ScopeOptions) {
     return this.json("GET", `/artifacts/${enc(id)}/kv`, { query: { prefix, scope: opts?.scope } });
+  }
+
+  // ---- getting access (a person approves in their browser) ----
+  requestAccess(client_name: string) {
+    return this.json<AccessRequest>("POST", "/oauth/device", { body: { client_name } });
+  }
+  /** Throws VitrineApiError with code `authorization_pending` or `slow_down` until the person answers. */
+  collectAccess(device_code: string) {
+    return this.json<AccessGranted>("POST", "/oauth/token", {
+      body: { grant_type: "urn:ietf:params:oauth:grant-type:device_code", device_code },
+    });
   }
 
   // ---- misc ----

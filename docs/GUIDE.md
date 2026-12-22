@@ -24,7 +24,8 @@ section headings below, lowercased with dashes, e.g. `concurrency`).
 The MCP endpoint is `<app>/mcp`: streamable HTTP, **stateless** (no session, no `Mcp-Session-Id`),
 answering with plain JSON (`Content-Type: application/json`, not an SSE stream).
 
-- Auth: `Authorization: Bearer vt_…` (cookies and Tailscale identity are not accepted here).
+- Auth: MCP clients get in by themselves (OAuth; a person approves in the browser), or send
+  `Authorization: Bearer <token>`. Cookies and Tailscale identity are not accepted here.
 - Every `POST` must send `Accept: application/json, text/event-stream` (both; otherwise `406`).
 - `MCP-Protocol-Version` is optional; when sent it must be supported (latest `2025-11-25`).
 - No `initialize` handshake is required: each request stands alone, so `tools/list` and
@@ -36,7 +37,7 @@ answering with plain JSON (`Content-Type: application/json`, not an SSE stream).
 curl -sS "$VITRINE_URL/mcp" -H "Authorization: Bearer $VITRINE_TOKEN" \
   -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"guide","arguments":{"topic":"storage"}}}'
-claude mcp add --transport http vitrine "$VITRINE_URL/mcp" --header "Authorization: Bearer $VITRINE_TOKEN"
+claude mcp add --transport http vitrine "$VITRINE_URL/mcp"
 ```
 
 ## Files and structure

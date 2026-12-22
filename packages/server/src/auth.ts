@@ -1,7 +1,8 @@
 import type { Context, MiddlewareHandler } from "hono";
 import { getCookie } from "hono/cookie";
+import { AGENT_TOKEN_PREFIX, agentForToken } from "./agents";
 import type { AppEnv, Env, Principal } from "./env";
-import { ApiError, b64urlDecode, nowIso, safeEqual, sha256Hex } from "./util";
+import { ApiError, b64urlDecode, nowIso, safeEqual, sha256Hex, truthy } from "./util";
 
 export const SESSION_COOKIE = "vitrine_token";
 /** Cloudflare Access session cookie; present on bypassed paths where Access omits its header. */
@@ -18,24 +19,27 @@ function isAdmin(env: Env, principal: string): boolean {
     .includes(principal);
 }
 
-const truthy = (v?: string) => v === "1" || v === "true" || v === "yes";
-
 export interface TokenMatch {
   principal: string;
   bootstrap: boolean;
-  /** Token row id (`tok_…`/`ses_…`), or "bootstrap". */
+  /** Token row id (`tok_…`/`ses_…`), or `bootstrapId`. */
   id: string;
   /** For login sessions: the token the session was minted from. */
   parent: string | null;
 }
 
+/** Stands in for a row id where the bootstrap token is a parent. It changes with the token, so what an old one started ends. */
+const bootstrapId = async (env: Env): Promise<string | null> => (env.BOOTSTRAP_TOKEN ? `bootstrap:${await sha256Hex(env.BOOTSTRAP_TOKEN)}` : null);
+
 /**
- * Resolves a bearer/cookie token to a principal, or null if unknown, revoked or expired.
+ * Resolves a bearer/cookie token to a principal, or null if unknown, revoked or expired. Agent tokens
+ * are not accepted here (see resolvePrincipal), so POST /login can't turn one into a browser session.
  * A login session also dies with the token it was minted from.
  */
 export async function principalForToken(env: Env, token: string): Promise<TokenMatch | null> {
-  if (env.BOOTSTRAP_TOKEN && safeEqual(token, env.BOOTSTRAP_TOKEN)) {
-    return { principal: "admin", bootstrap: true, id: "bootstrap", parent: null };
+  const bootstrap = await bootstrapId(env);
+  if (bootstrap && safeEqual(token, env.BOOTSTRAP_TOKEN!)) {
+    return { principal: "admin", bootstrap: true, id: bootstrap, parent: null };
   }
   if (!token.startsWith("vt_")) return null;
   const hash = await sha256Hex(token);
@@ -43,9 +47,9 @@ export async function principalForToken(env: Env, token: string): Promise<TokenM
     `SELECT t.id, t.principal, s.parent_id FROM tokens t
        LEFT JOIN token_sessions s ON s.token_id = t.id LEFT JOIN tokens p ON p.id = s.parent_id
      WHERE t.secret_hash = ? AND t.revoked_at IS NULL
-       AND (s.token_id IS NULL OR (s.expires_at > ? AND (s.parent_id = 'bootstrap' OR (p.id IS NOT NULL AND p.revoked_at IS NULL))))`,
+       AND (s.token_id IS NULL OR (s.expires_at > ? AND (s.parent_id = ? OR (p.id IS NOT NULL AND p.revoked_at IS NULL))))`,
   )
-    .bind(hash, nowIso())
+    .bind(hash, nowIso(), bootstrap)
     .first<{ id: string; principal: string; parent_id: string | null }>();
   return row ? { principal: row.principal, bootstrap: false, id: row.id, parent: row.parent_id } : null;
 }
@@ -103,6 +107,22 @@ function make(env: Env, principal: string, via: Principal["via"], ambient: boole
   return { principal, via, ambient, admin: isAdmin(env, principal) };
 }
 
+/** The caller an Authorization header names; anything that isn't a working bearer token is a 401. */
+async function bearerPrincipal(env: Env, authz: string): Promise<Principal> {
+  const m = /^Bearer\s+(.+)$/i.exec(authz.trim());
+  if (!m) throw new ApiError(401, "unauthorized", "Authorization header must be 'Bearer <token>'");
+  const token = m[1].trim();
+  if (token.startsWith(AGENT_TOKEN_PREFIX)) {
+    const agent = await agentForToken(env, token, await bootstrapId(env));
+    if (!agent) throw new ApiError(401, "unauthorized", "invalid, expired or revoked token");
+    // Never admin, whoever approved it.
+    return { principal: agent.principal, via: "agent", ambient: false, admin: false };
+  }
+  const found = await principalForToken(env, token);
+  if (!found) throw new ApiError(401, "unauthorized", "invalid or revoked token");
+  return make(env, found.principal, found.bootstrap ? "bootstrap" : "token", false);
+}
+
 /**
  * Resolves who is calling. Order: Authorization bearer (an invalid bearer is a hard 401),
  * session cookie, Tailscale-User-Login (only if TRUST_TAILSCALE_HEADERS),
@@ -111,19 +131,13 @@ function make(env: Env, principal: string, via: Principal["via"], ambient: boole
 export async function resolvePrincipal(c: Context<AppEnv>, opts: { bearerOnly?: boolean } = {}): Promise<Principal | null> {
   const env = c.env;
   const authz = c.req.header("authorization");
-  if (authz) {
-    const m = /^Bearer\s+(.+)$/i.exec(authz.trim());
-    if (!m) throw new ApiError(401, "unauthorized", "Authorization header must be 'Bearer <token>'");
-    const found = await principalForToken(env, m[1].trim());
-    if (!found) throw new ApiError(401, "unauthorized", "invalid or revoked token");
-    return make(env, found.principal, found.bootstrap ? "bootstrap" : "token", false);
-  }
+  if (authz) return bearerPrincipal(env, authz);
   if (opts.bearerOnly) return null;
 
   const cookie = getCookie(c, SESSION_COOKIE);
   if (cookie) {
     const found = await principalForToken(env, cookie);
-    if (found) return make(env, found.principal, "cookie", true);
+    if (found) return { ...make(env, found.principal, "cookie", true), parent: found.parent ?? found.id };
   }
 
   const url = new URL(c.req.url);
@@ -192,7 +206,7 @@ export const authMiddleware: MiddlewareHandler<AppEnv> = async (c, next) => {
 
 export function requireAuth(c: Context<AppEnv>): Principal {
   const auth = c.get("auth");
-  if (!auth) throw new ApiError(401, "unauthorized", "authentication required: send Authorization: Bearer vt_<token>");
+  if (!auth) throw new ApiError(401, "unauthorized", "authentication required: send Authorization: Bearer <token>; `login` says how to get one");
   return auth;
 }
 

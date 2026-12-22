@@ -82,6 +82,29 @@ describe("cli against mock server", () => {
     expect((await cli(["ls"])).code).toBe(0); // uses stored config
   });
 
+  test("a saved token goes only to the server it was saved with", async () => {
+    const seen: (string | null)[] = [];
+    const other = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (r) => (seen.push(r.headers.get("authorization")), Response.json({ error: "x", message: "x" }, { status: 500 })) });
+    try {
+      const cli = inProcessRunner({ HOME: tmp() });
+      await cli(["login", "--url", "http://saved.example", "--token", "vt_saved", "--no-verify"]);
+      const url = `http://127.0.0.1:${other.port}`;
+      expect((await cli(["login", "--start", "--url", url])).code).not.toBe(0);
+      expect((await cli(["ls", "--url", url])).code).toBe(4);
+      expect(seen).toEqual([null]);
+    } finally {
+      await other.stop(true);
+    }
+  });
+
+  test("login --finish needs a waiting login; login needs a server", async () => {
+    const cli = inProcessRunner({ HOME: tmp() });
+    const nothing = await cli(["login", "--finish"]);
+    expect(nothing.code).toBe(2);
+    expect(nothing.stderr).toContain("login --start");
+    expect((await cli(["login"])).code).toBe(2);
+  });
+
   test("token create prints the secret", async () => {
     const r = await inProcessRunner(env)(["token", "create", "ci-bot"]);
     expect(r.code).toBe(0);

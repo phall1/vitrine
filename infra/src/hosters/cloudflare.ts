@@ -77,6 +77,7 @@ export const cloudflareHoster = defineHoster({
             type: "self_hosted",
             name: apps.allow.name,
             domain: apps.allow.domain,
+            ...(apps.allow.destinations ? { destinations: apps.allow.destinations } : {}),
             sessionDuration: apps.allow.sessionDuration,
             appLauncherVisible: apps.allow.appLauncherVisible,
             autoRedirectToIdentity: apps.allow.autoRedirectToIdentity,
@@ -125,6 +126,7 @@ export const cloudflareHoster = defineHoster({
             trustIdentityHeader,
           }),
           ...(access ? { ACCESS_AUD: access.aud } : {}),
+          BEHIND_CLOUDFLARE: "1",
         },
         ...(appDomain
           ? { domain: { name: appDomain, ...(contentDomain ? { aliases: [contentDomain] } : {}) } }

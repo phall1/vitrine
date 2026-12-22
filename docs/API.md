@@ -28,6 +28,36 @@ Rules for agents (concurrency, sizes, isolation): `GET /api/v1/guide` ([GUIDE.md
   `APP_ORIGIN`'s or `CONTENT_ORIGIN`'s host (or a loopback name, token-only) is `421 misdirected`.
 - Reads of `unlisted`/`public` artifacts need no auth. Writes always do.
 - `/mcp` accepts bearer tokens only.
+- Every `401` carries `login` (how to get a token, step by step) and `WWW-Authenticate` with
+  `resource_metadata` (RFC 9728), which MCP clients follow by themselves.
+
+### Agent access
+
+An agent gets its own token when a person approves it. No one copies a token.
+
+- **Device flow** (RFC 8628), for anything that can send HTTP. `POST /api/v1/oauth/device` with
+  `client_name` → `{device_code, user_code, verification_uri, verification_uri_complete, expires_in,
+  interval}`. Show the person the link and the code. Poll `POST /api/v1/oauth/token` with
+  `grant_type=urn:ietf:params:oauth:grant-type:device_code` and `device_code`: `400
+  authorization_pending`, `slow_down`, `access_denied` or `expired_token`, then `200 {access_token, …}` once.
+- **Authorization code + PKCE** (OAuth 2.1), for MCP clients. Metadata at
+  `/.well-known/oauth-protected-resource[/mcp]` and `/.well-known/oauth-authorization-server`; dynamic
+  registration at `POST /api/v1/oauth/register` (nothing is stored; the client id is signed). Redirects
+  go only to a registered https address, or http on loopback at any port, and never to this server itself
+  (a hosted page could read the code). Client ID Metadata Documents are
+  not supported.
+- **The person** answers at `/connect`, which also lists and disconnects their agents. Only a credential the
+  browser or identity proxy attaches counts there, never a bearer token, and every POST must come from this
+  origin. Allow also needs a box ticked. An approval can be taken back there before the agent has its token. Requests expire after 10 minutes, codes after 60 seconds; each works once.
+- **The token** (`vta_…`, stored hashed, 90 days) acts as the person who approved it, `via: "agent"`. It is
+  never admin, can't approve agents, create tokens or become a browser session. It stops working when
+  disconnected, or when the token behind the approving browser session is revoked. Removing someone from
+  Cloudflare Access does not revoke agents they approved: revoke those with `DELETE /api/v1/tokens/<agt_…>`
+  (`GET /api/v1/tokens` lists them under `agents`).
+- **Rate limits** (`429 rate_limited`, `Retry-After`): requests for access, per 10 minutes: 10 per network (IPv4
+  address or IPv6 /64), 50 per IPv6 /48, 5000 in all; 30 code lookups per person. Networks are known only
+  behind Cloudflare (`ACCESS_TEAM_DOMAIN` or `BEHIND_CLOUDFLARE=1`); elsewhere only the total applies, so a
+  public self-hosted server should rate-limit `POST /api/v1/oauth/device` in its own proxy.
 
 ## Errors
 
@@ -39,7 +69,7 @@ Rules for agents (concurrency, sizes, isolation): `GET /api/v1/guide` ([GUIDE.md
 | 400 | `invalid_content_type` | `index` (a `files[i].content_type` that is not a media type) |
 | 400 | `missing_index` | version without `index.html` |
 | 400 | `base_version_required` | `live_version` |
-| 401 | `unauthorized` | |
+| 401 | `unauthorized` | `login` |
 | 403 | `forbidden` | not owner / not admin / cross-origin ambient write |
 | 403 | `read_only` | anonymous write to shared storage |
 | 404 | `not_found` | also returned for private artifacts you cannot see |
@@ -49,6 +79,7 @@ Rules for agents (concurrency, sizes, isolation): `GET /api/v1/guide` ([GUIDE.md
 | 413 | `payload_too_large` | `limits` |
 | 421 | `misdirected` | `Host` is not one of this server's origins |
 | 422 | `edit_failed` | `index`, `reason` (`not_found`/`ambiguous`), `matches`, `path` |
+| 429 | `rate_limited` | `retry_after` (seconds) |
 | 500 | `internal` | |
 
 Limits: 32 MiB/file, 64 MiB/version, 256 files/version, path ≤ 512 chars; storage value ≤ 64 KiB JSON,
@@ -88,8 +119,8 @@ All URLs use `APP_ORIGIN` / `CONTENT_ORIGIN`, which may differ from the address 
 
 ### Tokens (admin)
 - `POST /tokens {name, principal?}` → `201 {id, token, principal, name, created_at}` (secret shown once; principal defaults to caller)
-- `GET /tokens` → `{tokens: [{id, principal, name, created_at, revoked_at}]}`
-- `DELETE /tokens/:tid` → `{revoked: true, id}`
+- `GET /tokens` → `{tokens: [{id, principal, name, created_at, revoked_at}], agents: [{id, principal, name, created_at, expires_at, revoked_at}]}`
+- `DELETE /tokens/:tid` → `{revoked: true, id}`; takes `tok_…` and `agt_…` ids
 
 ### Artifacts
 - `GET /artifacts?scope=mine|public&query=&cursor=&limit=` → `{artifacts, next_cursor}` (newest updated first; `limit` ≤ 200)

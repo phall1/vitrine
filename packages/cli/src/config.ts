@@ -2,14 +2,25 @@ import { mkdirSync, readFileSync, writeFileSync, chmodSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 
+/** A login waiting for a person to approve it (`vitrine login --start`). */
+export interface PendingLogin {
+  url: string;
+  device_code: string;
+  interval: number;
+  expires_at: string;
+}
+
 export interface StoredConfig {
   url?: string;
   token?: string;
+  pending?: PendingLogin;
 }
 
 export interface ResolvedConfig {
   url?: string;
   token?: string;
+  /** The token came from --token or VITRINE_TOKEN, not from the config file. */
+  tokenGiven: boolean;
   path: string;
 }
 
@@ -37,13 +48,22 @@ export function writeConfig(path: string, cfg: StoredConfig): void {
   chmodSync(path, 0o600);
 }
 
-/** Precedence: command-line flags > VITRINE_URL/VITRINE_TOKEN env > config file. */
+// A server fills this in when it serves the CLI at /cli/vitrine.js, so a downloaded copy knows its server.
+const SERVED_FROM: string = "{{ORIGIN}}";
+
+const sameServer = (a: string, b: string | undefined) => a.replace(/\/+$/, "") === b?.replace(/\/+$/, "");
+
+/** Precedence: command-line flags > VITRINE_URL/VITRINE_TOKEN env > config file > the server this copy came from. */
 export function resolveConfig(env: Env, flags: { url?: string; token?: string }): ResolvedConfig {
   const path = configPath(env);
   const file = readConfig(path);
+  const url = flags.url || env.VITRINE_URL || file.url || (/^https?:/.test(SERVED_FROM) ? SERVED_FROM : undefined);
+  // A saved token is for the server it was saved with; never send it to another one.
+  const saved = !file.url || sameServer(file.url, url) ? file.token : undefined;
   return {
-    url: flags.url || env.VITRINE_URL || file.url,
-    token: flags.token || env.VITRINE_TOKEN || file.token,
+    url,
+    token: flags.token || env.VITRINE_TOKEN || saved,
+    tokenGiven: !!(flags.token || env.VITRINE_TOKEN),
     path,
   };
 }

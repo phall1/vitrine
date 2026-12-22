@@ -4,8 +4,38 @@
 // from these functions. Nothing here imports Alchemy, Effect or Cloudflare, so
 // another org can vendor or import it at any dependency version.
 
-/** Paths left open to bearer clients and sandboxed artifact content under the app host. */
-export const DEFAULT_ACCESS_BYPASS: readonly string[] = ["/api/*", "/mcp", "/a/*"];
+/**
+ * Paths open to everyone under the app host: bearer clients, sandboxed artifact content, and what an
+ * agent reads before it has access. The Worker does its own authorization on all of them.
+ */
+export const DEFAULT_ACCESS_BYPASS: readonly string[] = [
+  "/api/*",
+  "/mcp",
+  "/a/*",
+  "/llms.txt",
+  "/AGENTS.md",
+  "/skill.md",
+  "/robots.txt",
+  "/cli/*",
+  "/.well-known/*",
+];
+
+/**
+ * Paths where people sign in. `/` is deliberately absent: Access can't open only the root of a host it
+ * protects as a whole, and an agent that knows just the hostname starts there. The Worker shows `/` to a
+ * signed-in browser as the app, and to anyone else as a page saying how to sign in or get access.
+ */
+export const DEFAULT_ACCESS_PEOPLE: readonly string[] = [
+  "/app",
+  "/app/*",
+  "/v/*",
+  "/connect",
+  "/connect/*",
+  "/explore",
+  "/publish",
+  "/login",
+  "/logout",
+];
 
 /** Split a comma-separated env value, trimming and dropping empties. */
 export const parseList = (value: string | undefined | null): string[] =>
@@ -30,7 +60,10 @@ export interface VitrineAccessConfig {
   emails?: readonly string[];
   /** Whole email domains allowed to sign in (OTP per inbox). */
   domains?: readonly string[];
-  /** Paths that bypass Access for bearer clients and sandboxed content. Defaults to DEFAULT_ACCESS_BYPASS. */
+  /**
+   * Your own list of paths that bypass Access; everything else on the host, `/` included, then needs a
+   * login. Leave unset for the default: sign-in on DEFAULT_ACCESS_PEOPLE, the rest open.
+   */
   bypassPaths?: readonly string[];
   /** Human-readable prefix for the Access application names. */
   name?: string;
@@ -53,9 +86,9 @@ export interface AccessAppSpec {
   sessionDuration: string;
   appLauncherVisible: boolean;
   autoRedirectToIdentity: boolean;
-  /** Single-host allow application (humans). */
+  /** What the app launcher opens; the whole of what is protected when there are no `destinations`. */
   domain?: string;
-  /** Path-scoped bypass application (machine clients + sandboxed content). */
+  /** The paths this application covers. */
   destinations?: AccessDestinationSpec[];
   policies: AccessPolicySpec[];
 }
@@ -65,11 +98,11 @@ export const accessEnabled = (opts: { emails?: readonly string[]; domains?: read
   (opts.emails?.length ?? 0) + (opts.domains?.length ?? 0) > 0;
 
 /**
- * The two Access applications vitrine expects: one allow app for humans on the
- * whole host, and (unless bypass paths are empty) one bypass app for machine
- * paths. More specific Access paths take precedence, so bearer clients reach
- * `/api/*` and `/mcp` without a login while people keep their CF_Authorization
- * cookie on those paths. Both are self-hosted apps with inline policies, so the
+ * The two Access applications vitrine expects: one allow app on the paths people
+ * sign in to, and one bypass app on the paths open to everyone (which also keeps
+ * them open under a wildcard app such as `*.example.com`). People keep their
+ * CF_Authorization cookie on the open paths, so the Worker still knows them there.
+ * With your own `bypassPaths` the allow app covers the whole host instead. Both are self-hosted apps with inline policies, so the
  * deploying token only needs Access Apps and Policies Edit.
  */
 export const vitrineAccessApps = (config: VitrineAccessConfig): {
@@ -86,9 +119,12 @@ export const vitrineAccessApps = (config: VitrineAccessConfig): {
   }
   const label = config.name ?? `vitrine — ${config.hostname}`;
   const sessionDuration = config.sessionDuration ?? "24h";
+  const destinations = (paths: readonly string[]) => paths.map((path) => ({ type: "public" as const, uri: `${config.hostname}${path}` }));
   const allow: AccessAppSpec = {
     name: label,
-    domain: config.hostname,
+    ...(config.bypassPaths
+      ? { domain: config.hostname }
+      : { domain: `${config.hostname}/app`, destinations: destinations(DEFAULT_ACCESS_PEOPLE) }),
     sessionDuration,
     appLauncherVisible: true,
     autoRedirectToIdentity: false,
@@ -110,7 +146,7 @@ export const vitrineAccessApps = (config: VitrineAccessConfig): {
   if (bypassPaths.length === 0) return { allow };
   const bypass: AccessAppSpec = {
     name: `${label} (machine paths)`,
-    destinations: bypassPaths.map((path) => ({ type: "public" as const, uri: `${config.hostname}${path}` })),
+    destinations: destinations(bypassPaths),
     sessionDuration,
     appLauncherVisible: false,
     autoRedirectToIdentity: false,

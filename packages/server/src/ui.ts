@@ -6,7 +6,9 @@
 import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { SESSION_COOKIE, SESSION_PREFIX, assertSameOrigin, authMiddleware, principalForToken } from "./auth";
+import { connectPath } from "./connect";
 import { appOrigin, contentOrigin } from "./content";
+import { agentGuide, frontDoor } from "./discovery";
 import type { AppEnv } from "./env";
 import { WEB_ASSETS } from "./generated/web";
 import { canView, getArtifact } from "./store";
@@ -42,6 +44,8 @@ function noStoreHtmlHeaders(c: Context<AppEnv>): Headers {
     // on same-origin form POSTs (login/logout), which the same-origin guard rightly rejects.
     "Referrer-Policy": "same-origin",
     "Cache-Control": "no-store",
+    Vary: "Accept",
+    Link: '</llms.txt>; rel="alternate"; type="text/markdown"; title="For agents"',
   });
   return headers;
 }
@@ -119,7 +123,17 @@ ui.use("*", async (c, next) => {
 
 // ---- app shell (SPA routes) ----
 
-for (const path of ["/", "/app", "/app/*", "/explore", "/publish", "/login"]) {
+// `/` is where someone who knows only the hostname starts. A browser gets the app; anything that
+// doesn't ask for HTML is an agent or a script and gets the agent guide. When the app is behind
+// Cloudflare Access, a browser that isn't signed in gets a page it can read instead of a shell whose
+// assets it can't load.
+ui.on(["GET", "HEAD"], "/", (c) => {
+  if (!c.req.header("accept")?.includes("text/html")) return agentGuide(c);
+  const behindAccess = !!(c.env.ACCESS_TEAM_DOMAIN && c.env.ACCESS_AUD);
+  return behindAccess && !c.get("auth") ? frontDoor(c) : shell(c);
+});
+
+for (const path of ["/app", "/app/*", "/explore", "/publish", "/login"]) {
   ui.on(["GET", "HEAD"], path, (c) => shell(c));
 }
 
@@ -139,7 +153,8 @@ ui.post("/login", async (c) => {
   const form = await c.req.formData();
   const token = String(form.get("token") ?? "").trim();
   const found = token ? await principalForToken(c.env, token) : null;
-  if (!found) return c.redirect("/login?error=1", 303);
+  const next = connectPath(form.get("next"), appOrigin(c));
+  if (!found) return c.redirect(next ?? "/login?error=1", 303);
   setCookie(c, SESSION_COOKIE, await mintSession(c, found), {
     httpOnly: true,
     sameSite: "Strict",
@@ -147,7 +162,7 @@ ui.post("/login", async (c) => {
     path: "/",
     maxAge: SESSION_SECONDS,
   });
-  return c.redirect("/app/", 303);
+  return c.redirect(next ?? "/app/", 303);
 });
 
 ui.post("/logout", async (c) => {

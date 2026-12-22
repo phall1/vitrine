@@ -201,3 +201,6 @@ export function escapeHtml(s: string): string {
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
 }
+
+/** Whether an on/off setting is on. */
+export const truthy = (v?: string) => v === "1" || v === "true" || v === "yes";

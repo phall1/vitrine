@@ -108,8 +108,8 @@ authenticating proxy in front and set \`WORKER_VAR_TRUST_IDENTITY_HEADER=X-Auth-
 ## API, CLI, MCP
 
 - HTTP API: <app origin>/api/v1
-- MCP: <app origin>/mcp with \`Authorization: Bearer vt_...\`
-- CLI: \`bunx @phall1/vitrine login --url <app origin> --token vt_...\`
+- MCP: <app origin>/mcp (clients sign in through the browser, or send \`Authorization: Bearer vt_...\`)
+- CLI: \`curl -fsSL <app origin>/cli/vitrine.js -o vitrine && chmod +x vitrine && ./vitrine login\` (needs Bun)
 `;
 
 const renderDockerfile = (): string => `FROM oven/bun:1-slim

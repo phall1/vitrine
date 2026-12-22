@@ -17,6 +17,7 @@ const obj = (properties: Record<string, unknown>, required?: string[]) => ({ typ
 const str = { type: "string" };
 const nullableStr = { type: ["string", "null"] };
 const body = (schema: unknown) => ({ required: true, content: json(schema) });
+const formOrJson = (schema: unknown) => ({ content: { "application/x-www-form-urlencoded": { schema }, ...json(schema) } });
 
 const common = {
   "400": err("invalid_request | invalid_content_type | missing_index | base_version_required"),
@@ -34,7 +35,7 @@ export function openapi(server: string) {
       title: "vitrine API",
       version: "1",
       description:
-        "Artifact hosting for agents. Read GET /api/v1/guide before publishing. All writes need `Authorization: Bearer vt_…`. Mutations of an existing artifact need base_version = live_version (409 conflict otherwise).",
+        "Artifact hosting for agents. All writes need `Authorization: Bearer <token>`; to get one, POST /oauth/device and have a person approve it (GET /api/v1 shows how). Read GET /api/v1/guide before publishing. Mutations of an existing artifact need base_version = live_version (409 conflict otherwise).",
     },
     servers: [{ url: `${server}/api/v1` }],
     components: {
@@ -198,11 +199,17 @@ export function openapi(server: string) {
         ),
         Deleted: obj({ deleted: { type: "boolean" }, id: str }),
         Health: obj({ ok: { type: "boolean" }, version: str }),
-        Whoami: obj({ principal: str, via: { type: "string", enum: ["token", "bootstrap", "cookie", "tailscale", "access", "header"] }, admin: { type: "boolean" } }),
+        Whoami: obj({ principal: str, via: { type: "string", enum: ["token", "bootstrap", "cookie", "tailscale", "access", "header", "agent"] }, admin: { type: "boolean" } }),
         Token: obj({ id: str, token: { type: "string", description: "Secret; shown once" }, principal: str, name: str, created_at: str }),
         TokenList: obj({
           tokens: { type: "array", items: obj({ id: str, principal: str, name: str, created_at: str, revoked_at: nullableStr }) },
+          agents: {
+            type: "array",
+            description: "Tokens people approved for agents; never admin",
+            items: obj({ id: str, principal: str, name: str, created_at: str, expires_at: str, revoked_at: nullableStr }),
+          },
         }),
+        OAuthError: obj({ error: str, error_description: str, message: str }, ["error"]),
         KvValue: obj({ key: str, scope: { type: "string", enum: ["shared", "user"] }, value: {}, updated_at: nullableStr, found: { type: "boolean" } }),
         KvWrite: obj({ key: str, scope: { type: "string", enum: ["shared", "user"] }, value: {}, updated_at: str }),
         KvDeleted: obj({ deleted: { type: "boolean" }, key: str, scope: { type: "string", enum: ["shared", "user"] } }),
@@ -229,6 +236,52 @@ export function openapi(server: string) {
             },
             "404": err("unknown_topic (includes topics)"),
           },
+        },
+      },
+      "/oauth/device": {
+        post: {
+          summary: "Ask for access (RFC 8628). Show the person verification_uri_complete and user_code, then poll /oauth/token.",
+          security: [],
+          requestBody: formOrJson(obj({ client_name: { type: "string", description: "Your name, shown to the person deciding" }, client_id: str })),
+          responses: {
+            "200": ok(
+              obj({
+                device_code: { type: "string", description: "Secret; poll with it" },
+                user_code: str,
+                verification_uri: str,
+                verification_uri_complete: str,
+                expires_in: { type: "integer" },
+                interval: { type: "integer" },
+              }),
+            ),
+            "429": err("rate_limited (includes retry_after)"),
+          },
+        },
+      },
+      "/oauth/token": {
+        post: {
+          summary: "Collect a token: an approved device_code, or an authorization code with its PKCE verifier",
+          security: [],
+          requestBody: formOrJson(
+            obj({ grant_type: { type: "string", enum: ["urn:ietf:params:oauth:grant-type:device_code", "authorization_code"] }, device_code: str, code: str, code_verifier: str, client_id: str, redirect_uri: str, resource: str }, [
+              "grant_type",
+            ]),
+          ),
+          responses: {
+            "200": ok(obj({ access_token: str, token_type: str, expires_in: { type: "integer" }, scope: str, principal: str, name: str })),
+            "400": {
+              description: "authorization_pending | slow_down | access_denied | expired_token | invalid_grant | invalid_request | invalid_target | unsupported_grant_type",
+              content: json(ref("OAuthError")),
+            },
+          },
+        },
+      },
+      "/oauth/register": {
+        post: {
+          summary: "Dynamic client registration (RFC 7591), for MCP clients",
+          security: [],
+          requestBody: body(obj({ client_name: str, redirect_uris: { type: "array", items: str } }, ["redirect_uris"])),
+          responses: { "201": ok(obj({ client_id: str, client_name: str, redirect_uris: { type: "array", items: str } })), "400": { description: "invalid_redirect_uri", content: json(ref("OAuthError")) } },
         },
       },
       "/tokens": {

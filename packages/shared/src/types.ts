@@ -136,3 +136,20 @@ export const LIMITS = {
   maxFiles: 256,
   maxKvValueBytes: 64 * 1024,
 } as const;
+
+/** A request for access, waiting for a person (RFC 8628). */
+export interface AccessRequest {
+  device_code: string;
+  user_code: string;
+  verification_uri: string;
+  verification_uri_complete: string;
+  expires_in: number;
+  interval: number;
+}
+
+export interface AccessGranted {
+  access_token: string;
+  expires_in: number;
+  principal: string;
+  name: string;
+}

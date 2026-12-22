@@ -1,13 +1,17 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { hostname } from "node:os";
 import { basename, dirname, extname, resolve, sep } from "node:path";
 import {
   STORAGE_SCOPES,
   VISIBILITIES,
+  VitrineApiError,
+  VitrineClient,
   artifactOf,
   listOf,
   nextCursor,
   urlsOf,
   versionIdOf,
+  type AccessGranted,
   type Artifact,
   type PublishMode,
   type StorageScope,
@@ -15,9 +19,9 @@ import {
   type Version,
   type Visibility,
 } from "@vitrine/shared";
-import { writeConfig, readConfig } from "./config";
+import { writeConfig, readConfig, type PendingLogin } from "./config";
 import { collect, htmlTitle, type Collection } from "./files";
-import { UsageError } from "./errors";
+import { AuthError, UsageError } from "./errors";
 import { str, strs, type OptionSpecs, type ParsedValues } from "./args";
 import type { Ctx } from "./context";
 
@@ -160,23 +164,89 @@ function defaultTitle(target: string, coll: Collection): string {
 
 // ---------------------------------------------------------------- commands
 
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** The name shown to the person approving; `--name` overrides it. */
+const defaultAgentName = (ctx: Ctx) => `${ctx.io.env.CLAUDECODE ? "Claude Code" : "vitrine CLI"} on ${hostname().replace(/\.local$/, "")}`;
+
+/** Asks the server for access and remembers the request, so `--finish` can run in another process. */
+async function startLogin(ctx: Ctx, url: string, name: string): Promise<{ pending: PendingLogin; link: string; code: string }> {
+  const r = await ctx.client({ auth: false }).requestAccess(name);
+  const pending = { url, device_code: r.device_code, interval: r.interval, expires_at: new Date(Date.now() + r.expires_in * 1000).toISOString() };
+  const { path } = ctx.cfg;
+  writeConfig(path, { ...readConfig(path), pending });
+  return { pending, link: r.verification_uri_complete, code: r.user_code };
+}
+
+/** Waits for the person's answer and saves the token. Undefined when they haven't answered within `seconds`. */
+async function finishLogin(ctx: Ctx, pending: PendingLogin, seconds: number): Promise<AccessGranted | undefined> {
+  const client = new VitrineClient({ url: pending.url, fetch: ctx.io.fetch, userAgent: `vitrine-cli/${ctx.version}` });
+  const { path } = ctx.cfg;
+  const stop = Date.now() + seconds * 1000;
+  for (let interval = pending.interval; ; await sleep(interval * 1000)) {
+    try {
+      const granted = await client.collectAccess(pending.device_code);
+      const { pending: _done, ...rest } = readConfig(path);
+      writeConfig(path, { ...rest, url: pending.url, token: granted.access_token });
+      return granted;
+    } catch (err) {
+      const code = err instanceof VitrineApiError ? err.code : "";
+      if (code === "slow_down") interval += 5;
+      else if (code !== "authorization_pending") throw err;
+    }
+    if (Date.now() + interval * 1000 > stop) return undefined;
+  }
+}
+
 const login: CommandDef = {
   name: "login",
-  summary: "Save server URL and token to the config file",
-  usage: "vitrine login --url <server> --token <vt_...> [--no-verify]",
+  summary: "Get access to a server: a person approves a link in their browser",
+  usage: "vitrine login [--url <server>] [--start | --finish] [--name NAME] [--token TOKEN]",
   description:
-    "Stores {url, token} in ~/.config/vitrine/config.json (mode 0600). VITRINE_URL / VITRINE_TOKEN env vars\n" +
-    "and --url / --token flags override the file on every command. The token is verified against the server\n" +
-    "first (exit 4 if rejected) unless --no-verify is given.",
-  options: { "no-verify": { type: "boolean", desc: "Save without contacting the server" } },
-  examples: ["vitrine login --url https://vitrine.example.ts.net --token vt_abc123"],
+    "Prints a link and a code. The person opens the link, checks the code and chooses Allow; the CLI then\n" +
+    "saves its own token in ~/.config/vitrine/config.json (mode 0600). No one copies a token.\n" +
+    "If your shell shows output only when a command ends, use --start (prints the link and returns) and\n" +
+    "then --finish (waits up to 100 seconds; run it again if the person needs longer).\n" +
+    "With --token (or VITRINE_TOKEN) it saves that token instead, after checking it (exit 4 if rejected).",
+  options: {
+    start: { type: "boolean", desc: "Print the link and return without waiting" },
+    finish: { type: "boolean", desc: "Wait for the approval of the link --start printed" },
+    name: { type: "string", value: "NAME", desc: "What the person sees asking (default: this program and computer)" },
+    "no-verify": { type: "boolean", desc: "With --token: save without contacting the server" },
+  },
+  examples: ["vitrine login --url https://vitrine.example.com", "vitrine login --start --name 'Claude Code on my laptop'", "vitrine login --finish"],
   args: [0, 0],
   async run(ctx, _pos, v) {
-    const { url, token, path } = ctx.cfg;
-    if (!url || !token) throw new UsageError("login needs --url and --token (or VITRINE_URL / VITRINE_TOKEN)");
-    if (v["no-verify"] !== true) await ctx.client().listArtifacts({ limit: 1 });
-    writeConfig(path, { ...readConfig(path), url: url.replace(/\/+$/, ""), token });
-    ctx.result({ ok: true, url, config: path, verified: v["no-verify"] !== true }, () => `Logged in to ${url}\nConfig: ${path}`);
+    const { url: rawUrl, token, tokenGiven, path } = ctx.cfg;
+    const url = rawUrl?.replace(/\/+$/, "");
+    const saved = (at: string) => `Logged in to ${at}\nConfig: ${path}`;
+
+    if (v.finish) {
+      const { pending } = readConfig(path);
+      if (!pending) throw new UsageError("no login is waiting", "Run `vitrine login --start` first.");
+      const granted = await finishLogin(ctx, pending, 100);
+      if (!granted) throw new AuthError("not approved yet. Ask the person to open the link, then run `vitrine login --finish` again");
+      ctx.result({ ok: true, url: pending.url, config: path, principal: granted.principal }, () => saved(pending.url));
+      return;
+    }
+    if (!url) throw new UsageError("login needs --url (or VITRINE_URL)");
+    if (tokenGiven) {
+      if (v["no-verify"] !== true) await ctx.client().listArtifacts({ limit: 1 });
+      const { pending: _dropped, ...rest } = readConfig(path);
+      writeConfig(path, { ...rest, url, token });
+      ctx.result({ ok: true, url, config: path, verified: v["no-verify"] !== true }, () => saved(url));
+      return;
+    }
+    const { pending, link, code } = await startLogin(ctx, url, str(v.name) ?? defaultAgentName(ctx));
+    const ask = `Ask the person to open this link and choose Allow:\n  ${link}\nThe page should show the code ${code}.`;
+    if (v.start) {
+      ctx.result({ link, code, expires_at: pending.expires_at, next: "vitrine login --finish" }, () => `${ask}\nThen run: vitrine login --finish`);
+      return;
+    }
+    ctx.io.stderr(`${ask}\nWaiting...\n`);
+    const granted = await finishLogin(ctx, pending, (Date.parse(pending.expires_at) - Date.now()) / 1000);
+    if (!granted) throw new AuthError("the link expired before anyone approved it. Run `vitrine login` again");
+    ctx.result({ ok: true, url, config: path, principal: granted.principal }, () => saved(url));
   },
 };
 

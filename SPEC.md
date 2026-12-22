@@ -51,6 +51,9 @@ evals/            eval harness: agents build artifacts via vitrine only; Playwri
 ## Auth
 - Agents: `Authorization: Bearer vt_<secret>`. Tokens created with `vitrine token create` (admin) or the
   bootstrap token printed on first start / set as a secret by Alchemy.
+- Agents without a token ask for one and a person approves it at `/connect` (device flow, or OAuth
+  authorization code + PKCE for MCP clients): a named `vta_` token that acts as that person, is never admin,
+  lasts 90 days and can be revoked at `/connect`. See "Agent access" in docs/API.md.
 - Tailnet humans: on the `local` target, `tailscale serve` adds `Tailscale-User-Login`; trust it **only**
   when the server is bound to loopback (config flag `TRUST_TAILSCALE_HEADERS=1`) and only on requests whose
   `Host` is `APP_ORIGIN`'s host (the name `tailscale serve` forwards, port included). That login is the principal.

@@ -1,5 +1,6 @@
 // /api/v1 routes — the source of truth. CLI and MCP are thin clients over these.
 import { Hono, type Context } from "hono";
+import { listAgents, revokeAgent } from "./agents";
 import { requireAdmin, requireAuth } from "./auth";
 import { SANDBOX, appOrigin, artifactUrls, contentOrigin, mintBridgeNonce, signSegment } from "./content";
 import type { AppEnv } from "./env";
@@ -223,7 +224,7 @@ api.get("/tokens", async (c) => {
   const { results } = await c.env.DB.prepare(
     "SELECT id, principal, name, created_at, revoked_at FROM tokens ORDER BY created_at DESC",
   ).all();
-  return c.json({ tokens: results });
+  return c.json({ tokens: results, agents: await listAgents(c.env) });
 });
 
 api.delete("/tokens/:tid", async (c) => {
@@ -231,7 +232,7 @@ api.delete("/tokens/:tid", async (c) => {
   const r = await c.env.DB.prepare("UPDATE tokens SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL")
     .bind(nowIso(), c.req.param("tid"))
     .run();
-  if (!r.meta.changes) throw notFound("token");
+  if (!r.meta.changes && !(await revokeAgent(c.env, c.req.param("tid")))) throw notFound("token");
   return c.json({ revoked: true, id: c.req.param("tid") });
 });
 
@@ -493,6 +494,6 @@ api.post("/artifacts/:id/rollback", async (c) => {
 registerStorageRoutes(api);
 
 api.all("*", () => {
-  throw new ApiError(404, "not_found", "no such API route; see /api/v1/openapi.json");
+  throw new ApiError(404, "not_found", "no such API route; GET /api/v1 explains how to use this server, /api/v1/openapi.json lists every route");
 });
 

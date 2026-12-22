@@ -11,16 +11,15 @@ optimistic concurrency (`base_version`), so you never silently overwrite someone
 
 ## Setup
 
-You need a server URL and a token (`vt_...`). Either:
+Install the CLI from the server and log in once; a person approves a link, no one copies a token:
 
 ```sh
-export VITRINE_URL=https://vitrine.example.ts.net VITRINE_TOKEN=vt_...
-# or, once:
-vitrine login --url https://vitrine.example.ts.net --token vt_...
+mkdir -p ~/.local/bin && curl -fsSL "$VITRINE_URL/cli/vitrine.js" -o ~/.local/bin/vitrine && chmod +x ~/.local/bin/vitrine   # needs Bun
+vitrine login --start     # prints the link to show the person
+vitrine login --finish    # waits for them, then saves the token
 ```
 
-If `vitrine` is not installed: `bunx @phall1/vitrine --help`, or use curl
-(below). Read the server's rules once before your first publish: `vitrine guide`.
+Without the CLI, `$VITRINE_URL/llms.txt` shows how to log in and publish with curl. Read the server's rules once before your first publish: `vitrine guide`.
 
 ## Publish
 

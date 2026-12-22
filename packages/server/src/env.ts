@@ -16,6 +16,8 @@ export interface Env {
   /** Optional Cloudflare Access: team domain (e.g. myteam.cloudflareaccess.com) and application AUD tag. */
   ACCESS_TEAM_DOMAIN?: string;
   ACCESS_AUD?: string;
+  /** "1" when every request comes through Cloudflare, so its client address header can be trusted. Implied by ACCESS_TEAM_DOMAIN. */
+  BEHIND_CLOUDFLARE?: string;
   /**
    * Optional reverse-proxy identity header, e.g. `X-Auth-Request-Email` (oauth2-proxy), `X-Forwarded-Email`
    * (Pomerium) or any authenticating gateway. Honored only on APP_ORIGIN's exact host, must be an email
@@ -25,7 +27,7 @@ export interface Env {
   TRUST_IDENTITY_HEADER?: string;
 }
 
-export type AuthVia = "token" | "bootstrap" | "cookie" | "tailscale" | "access" | "header";
+export type AuthVia = "token" | "bootstrap" | "cookie" | "tailscale" | "access" | "header" | "agent";
 
 export interface Principal {
   principal: string;
@@ -33,6 +35,8 @@ export interface Principal {
   /** True when the credential is attached by the browser/proxy automatically (CSRF-relevant). */
   ambient: boolean;
   admin: boolean;
+  /** For a browser login session: the token it was made from, so what the session approves dies with it. */
+  parent?: string;
 }
 
 export type AppEnv = {

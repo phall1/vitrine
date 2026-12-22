@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { D1Database } from "@cloudflare/workers-types";
 import { startWorker } from "../scripts/worker.ts";
 
 export async function freePort(): Promise<number> {
@@ -19,6 +20,8 @@ export async function freePort(): Promise<number> {
 export interface Server {
   url: string;
   port: number;
+  /** The Worker's own database, to move clocks forward in tests. */
+  db(): Promise<D1Database>;
   stop(): Promise<void>;
 }
 
@@ -39,7 +42,7 @@ export async function startServer(vars: Record<string, string>, port?: number): 
     await stop();
     throw e;
   }
-  const server = { url: `http://127.0.0.1:${port}`, port, stop };
+  const server = { url: `http://127.0.0.1:${port}`, port, stop, db: () => worker!.mf.getD1Database("DB") as unknown as Promise<D1Database> };
   started.push(server);
   return server;
 }

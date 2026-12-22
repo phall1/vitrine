@@ -27,14 +27,16 @@ All three interfaces share one guide: `GET /api/v1/guide`, the MCP `guide` tool,
 
 **CLI**
 ```sh
-bunx @phall1/vitrine login --url https://your-host --token vt_...
+mkdir -p ~/.local/bin && curl -fsSL https://your-host/cli/vitrine.js -o ~/.local/bin/vitrine && chmod +x ~/.local/bin/vitrine   # needs Bun
+vitrine login                                          # prints a link; you approve it in the browser
 vitrine publish ./page.html --title "Q3 plan"          # → viewer URL
 vitrine edit <id> --base <version> --old "Draft" --new "Final"
 vitrine share <id> unlisted
 ```
 
-**MCP** — point any MCP client at `https://your-host/mcp` with header `Authorization: Bearer vt_...`
-(streamable HTTP). Tools: `guide`, `publish`, `edit`, `read_artifact`, `list_artifacts`, `rollback`,
+**MCP** — `claude mcp add --transport http vitrine https://your-host/mcp`, or point any MCP client there
+(streamable HTTP). It opens a page for you to approve; a client without OAuth can send
+`Authorization: Bearer <token>` instead. Tools: `guide`, `publish`, `edit`, `read_artifact`, `list_artifacts`, `rollback`,
 `set_visibility`, `kv_*`, …
 
 **HTTP**
@@ -92,9 +94,10 @@ and Cloudflare Access login federation. Optional knobs:
   domain (recommended when hosting artifacts from people you don't trust).
 - `VITRINE_ACCESS_EMAILS=a@example.com,b@example.com`: named humans allowed to sign in (combine with or
   use instead of `VITRINE_ACCESS_DOMAINS`). Leave both unset to deploy without Access (bearer/login only).
-- `VITRINE_ACCESS_BYPASS=/api/*,/mcp,/a/*`: paths left open to bearer clients and sandboxed
-  content under the same host (default shown; set empty to protect everything with Access). People signed
-  in to Access still resolve from their `CF_Authorization` cookie on these paths.
+- `VITRINE_ACCESS_BYPASS=/api/*,/mcp,/a/*`: your own list of paths that skip the Access login; everything
+  else, `/` included, then needs one (set empty to protect everything). Leave it unset for the default:
+  Access guards the app, the viewer and agent approval, and agents can read how to use the server without a
+  login. People signed in to Access still resolve from their `CF_Authorization` cookie on open paths.
 - `VITRINE_ADMINS=...`: admin principals (defaults to the Access emails).
 - `VITRINE_TRUST_IDENTITY_HEADER=X-Auth-Request-Email`: trust a reverse-proxy identity header instead of
   (or alongside) Access; honored only on `VITRINE_DOMAIN`'s host and only when the Worker is reachable

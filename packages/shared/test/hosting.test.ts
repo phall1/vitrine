@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   DEFAULT_ACCESS_BYPASS,
+  DEFAULT_ACCESS_PEOPLE,
   accessEnabled,
   accessIncludeRules,
   defaultAdmins,
@@ -27,12 +28,16 @@ describe("hosting descriptors", () => {
     expect(accessEnabled({ domains: ["y.test"] })).toBe(true);
   });
 
-  test("vitrineAccessApps builds an allow app and a bypass app on machine paths", () => {
-    expect(DEFAULT_ACCESS_BYPASS).toEqual(["/api/*", "/mcp", "/a/*"]);
+  test("vitrineAccessApps asks people to sign in on their paths and leaves the rest open", () => {
+    for (const path of ["/api/*", "/mcp", "/a/*", "/llms.txt", "/.well-known/*", "/cli/*"]) expect(DEFAULT_ACCESS_BYPASS).toContain(path);
+    // Approving an agent must always need a sign-in; `/` must not (see DEFAULT_ACCESS_PEOPLE).
+    for (const path of ["/connect", "/connect/*", "/app/*", "/v/*"]) expect(DEFAULT_ACCESS_PEOPLE).toContain(path);
+    expect([...DEFAULT_ACCESS_PEOPLE, ...DEFAULT_ACCESS_BYPASS]).not.toContain("/");
     const apps = vitrineAccessApps({ hostname: "v.example.test", emails: ["a@x.test"], domains: ["y.test"] });
     expect(apps.allow).toMatchObject({
       name: "vitrine — v.example.test",
-      domain: "v.example.test",
+      domain: "v.example.test/app",
+      destinations: DEFAULT_ACCESS_PEOPLE.map((path) => ({ type: "public", uri: `v.example.test${path}` })),
       sessionDuration: "24h",
       appLauncherVisible: true,
       autoRedirectToIdentity: false,
@@ -49,7 +54,12 @@ describe("hosting descriptors", () => {
     ]);
   });
 
-  test("vitrineAccessApps honors custom and empty bypass paths, validates inputs", () => {
+  test("vitrineAccessApps protects the whole host with custom or empty bypass paths, validates inputs", () => {
+    for (const bypassPaths of [["/api/*"], []]) {
+      const { allow } = vitrineAccessApps({ hostname: "v.example", emails: ["a@x"], bypassPaths });
+      expect(allow.domain).toBe("v.example");
+      expect(allow.destinations).toBeUndefined();
+    }
     expect(vitrineAccessApps({ hostname: "v.example", emails: ["a@x"], bypassPaths: ["/api/*"] }).bypass!.destinations).toEqual([
       { type: "public", uri: "v.example/api/*" },
     ]);

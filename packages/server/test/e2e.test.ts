@@ -405,7 +405,7 @@ describe("artifact lifecycle", () => {
     const mine = await call("GET", "/api/v1/artifacts?scope=mine", { headers: ts });
     expect(mine.status).toBe(200);
     expect(mine.text).toContain("Lifecycle");
-    const root = await call("GET", "/", { headers: ts });
+    const root = await call("GET", "/", { headers: { ...ts, accept: "text/html" } });
     expect(root.status).toBe(200);
     expect(root.text).toContain('src="/app/main.js"');
   });
@@ -626,7 +626,7 @@ describe("host split (CONTENT_ORIGIN set)", () => {
 describe("web surface: app-only server shell, aliases, static assets", () => {
   test("server root and aliases serve the app shell; landing/demo stay static-demo-only", async () => {
     for (const p of ["/", "/app", "/app/explore", "/app/publish", "/app/v/anything", "/explore", "/login", "/publish"]) {
-      const shell = await call("GET", p);
+      const shell = await call("GET", p, { headers: { accept: "text/html,*/*" } });
       expect({ p, status: shell.status }).toEqual({ p, status: 200 });
       expect(shell.headers.get("content-type")).toContain("text/html");
       expect(shell.headers.get("content-security-policy")).toContain("default-src 'none'");

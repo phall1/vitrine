@@ -706,6 +706,7 @@ function renderLogin(view: HTMLElement): void {
           "div",
           { class: "row-actions" },
           h("a", { class: "btn btn-primary", href: "/app/" }, "Open the collection"),
+          transport.mode === "live" ? h("a", { class: "btn btn-ghost", href: "/connect" }, "Connected agents") : null,
           me.via === "cookie" || me.via === "tailscale" || me.via === "access" || me.via === "header"
             ? h("button", { type: "button", class: "btn btn-ghost", on: { click: () => transport.logout() } }, "Sign out")
             : null,

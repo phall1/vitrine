@@ -125,8 +125,9 @@ pick it. Any new resource needs an Alchemy provider layer, as the custom local r
 
 The server resolves a principal in this order (`packages/server/src/auth.ts`):
 
-1. `Authorization: Bearer vt_…` (always; an invalid bearer is `401`, `/mcp` is bearer-only)
-2. `vitrine_session` cookie (browser login with a pasted token; `POST /login` mints a revocable `ses_…`)
+1. `Authorization: Bearer …` (always; an invalid bearer is `401`, `/mcp` is bearer-only): `vt_…` tokens,
+   or `vta_…` tokens an agent got by a person's approval (see [API.md](API.md#agent-access))
+2. `vitrine_token` cookie (browser login with a pasted token; `POST /login` mints a revocable `ses_…`)
 3. `Tailscale-User-Login` when `TRUST_TAILSCALE_HEADERS=1`
 4. the configured reverse-proxy identity header when `TRUST_IDENTITY_HEADER` is set
 5. Cloudflare Access JWT (`Cf-Access-Jwt-Assertion` header, or `CF_Authorization` cookie on
@@ -141,11 +142,16 @@ another name cannot be forged into trusting one.
 Ways to plug in your org's login:
 
 - **Cloudflare Access** (`cloudflare` hoster): set `VITRINE_ACCESS_EMAILS` or `VITRINE_ACCESS_DOMAINS`
-  plus `VITRINE_ACCESS_TEAM_DOMAIN`. The hoster creates two Access self-hosted apps: an allow app on the
-  whole host and a bypass app on `VITRINE_ACCESS_BYPASS` (default `/api/*,/mcp,/a/*`, so agent
-  bearers and sandboxed artifact content work while humans keep their cookie). Both policies are inline,
-  so the deploy token only needs Access Apps and Policies Edit. On bypassed paths the Worker still
-  verifies the browser's `CF_Authorization` JWT itself.
+  plus `VITRINE_ACCESS_TEAM_DOMAIN`. The hoster creates two Access self-hosted apps: an allow app on
+  the paths where people sign in (`DEFAULT_ACCESS_PEOPLE`: the app, the viewer, `/connect`) and a bypass
+  app on the paths open to everyone (`DEFAULT_ACCESS_BYPASS`: the API, `/mcp`, sandboxed content, and
+  what an agent reads before it has access). `/` is in neither, because Access can't open only the root of
+  a host it protects as a whole: the Worker shows it as the app to a signed-in browser and as
+  instructions to anyone else. The Worker authorizes every request itself on all of these paths,
+  including the browser's `CF_Authorization` JWT. If a wildcard Access app such as `*.example.com` also
+  covers the host, it still asks for a login on `/`; agents can start at `/llms.txt` or `/api` instead.
+  Set `VITRINE_ACCESS_BYPASS` to protect the whole host except your own list. Both policies are inline,
+  so the deploy token only needs Access Apps and Policies Edit.
 - **Authenticating proxy** (any hoster, including portable): put oauth2-proxy, Pomerium, Authelia, or
   your gateway in front, make it authenticate humans and inject an email header, and set
   `TRUST_IDENTITY_HEADER=X-Auth-Request-Email` (or `X-Forwarded-Email`, …). Keep the backend reachable

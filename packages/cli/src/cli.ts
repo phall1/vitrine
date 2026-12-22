@@ -32,7 +32,8 @@ export function mainHelp(): string {
     "  -v, --version  Print the CLI version",
     "",
     "Setup:",
-    "  vitrine login --url https://your-server --token vt_...   (or export VITRINE_URL and VITRINE_TOKEN)",
+    "  vitrine login --url https://your-server     # prints a link; a person approves it in their browser",
+    "  Or export VITRINE_URL and VITRINE_TOKEN.",
     "  Config: ~/.config/vitrine/config.json. Precedence: flags > env > config file.",
     "",
     "Typical flow:",
@@ -120,8 +121,10 @@ function reportError(io: IO, json: boolean, err: unknown, ctx?: Ctx): number {
       const live = err.liveVersion;
       message = `conflict: ${ctx?.baseVersion ? `base ${ctx.baseVersion} is not live` : "base version is not live"}${live ? `; live version is ${live}` : ` (${err.message})`}`;
       hint = ctx?.conflictHint ? ctx.conflictHint.replace("<live_version>", live ?? "<live_version>") : `Retry with --base ${live ?? "<live_version>"} after re-reading the artifact.`;
-    } else if (err.status === 401 || err.status === 403) {
-      hint = "Check your token: vitrine login --url <server> --token <vt_...> (or VITRINE_TOKEN).";
+    } else if (err.status === 401) {
+      hint = "Get a new token: `vitrine login --start` prints a link for the person to approve, then `vitrine login --finish`.";
+    } else if (err.status === 403) {
+      hint = "You are logged in, but not allowed to do this.";
     } else if (Array.isArray(err.body?.topics) && err.body.topics.length) {
       hint = `Topics: ${err.body.topics.join(", ")}`;
     } else if (err.code === "not_found") {

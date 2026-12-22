@@ -26,7 +26,8 @@ export function isContentHost(c: Context<AppEnv>): boolean {
 // Private artifacts are only reachable on the content origin through a short-lived signed
 // segment minted for a viewer who is allowed to see them. The content origin never reads auth.
 
-async function mac(env: Env, msg: string): Promise<string> {
+/** HMAC with the server's signing key. Callers prefix `msg` with its purpose so one use can't stand in for another. */
+export async function mac(env: Env, msg: string): Promise<string> {
   const key = await getSigningKey(env);
   const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(msg));
   return b64urlEncode(new Uint8Array(sig)).slice(0, 32);

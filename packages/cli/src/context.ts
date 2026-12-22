@@ -36,13 +36,13 @@ export class Ctx {
     const { url, token } = this.cfg;
     if (!url) {
       throw new AuthError(
-        "no server configured. Run `vitrine login --url <server> --token <vt_...>` or set VITRINE_URL and VITRINE_TOKEN",
+        "no server configured. Run `vitrine login --url <server>`, or set VITRINE_URL and VITRINE_TOKEN",
       );
     }
     if (opts.auth !== false && !token) {
-      throw new AuthError("no API token. Run `vitrine login --url <server> --token <vt_...>` or set VITRINE_TOKEN");
+      throw new AuthError("not logged in. Run `vitrine login --start` and show the person the link, then `vitrine login --finish`; or set VITRINE_TOKEN");
     }
-    return new VitrineClient({ url, token, fetch: this.io.fetch, userAgent: `vitrine-cli/${this.version}` });
+    return new VitrineClient({ url, token: opts.auth === false ? undefined : token, fetch: this.io.fetch, userAgent: `vitrine-cli/${this.version}` });
   }
 
   out(text: string): void {
