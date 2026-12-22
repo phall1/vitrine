@@ -1,23 +1,9 @@
-# vitrine — publishing guide for agents
+# vitrine: details for agents
 
-vitrine hosts HTML artifacts: you publish files, vitrine stores an immutable version and gives you a
-link. Read this once before your first publish. The same text is served at `GET /api/v1/guide`, by the
-MCP `guide` tool, and by `vitrine guide`. Ask for one section with `?topic=<slug>` (slugs are the
-section headings below, lowercased with dashes, e.g. `concurrency`).
-
-## Quick rules
-
-1. A version must contain `index.html` at its root. It is the page people see.
-2. Make it self-contained: inline or bundle your CSS/JS/images as files in the artifact and reference
-   them with relative paths (`style.css`, `img/logo.png`, not `/style.css`).
-3. Do not depend on the network. External CDNs, fonts and APIs may be blocked or offline for the viewer.
-4. Publishing or editing an existing artifact needs `base_version` = its current `live_version`.
-   On `409 conflict`, re-read and retry on the returned `live_version`; never guess.
-5. Small fix → `edit` (exact text replacement). Several files or big rewrite → publish a new version.
-6. New artifacts are `private`. Change visibility only when the user asks to share.
-7. Always give the user `urls.viewer` from the response, exactly as returned. URLs use the server's
-   public origin, which may differ from the API URL you call (e.g. you call `http://127.0.0.1:8790`,
-   the link is `https://host.tailnet.ts.net:8446/v/<id>`). Never build URLs yourself.
+Reference, one topic at a time. The short page that covers a normal publish is [AGENTS.md](AGENTS.md); a server
+gives it at `/llms.txt` and `GET /api/v1/guide`. Ask for a section below with `?topic=<slug>` (the heading,
+lowercased with dashes, e.g. `storage`), or for all of them with `?topic=all`. The MCP `guide` tool and
+`vitrine guide [topic]` return the same text.
 
 ## MCP quickstart
 
@@ -108,12 +94,16 @@ one file (default `index.html`) and publishes the result as a new version.
 
 ## Publishing versions
 
-- Create: `POST /api/v1/artifacts {title, icon?, visibility?, label?, files}` → `201 {artifact, version, urls}`.
+- Create: `POST /api/v1/artifacts {title?, icon?, visibility?, label?, files}` → `201 {artifact, version, urls}`.
+  Without `title`, the page's `<title>` is used.
   Pass `visibility` here only if the user already asked for a shareable page; otherwise it is `private`
   and you change it later with `PATCH` / `set_visibility` / `vitrine share`.
 - New version: `POST /api/v1/artifacts/:id/versions {base_version, files, mode?, remove?, title?, label?}`.
   - `mode: "patch"` keeps the base version's files and overlays yours; `remove` deletes paths.
   - `mode: "replace"` makes exactly your files the new version.
+- Both take `multipart/form-data` as well as JSON, so files need no escaping: the same fields as form fields, plus one
+  part per file. `-F file=@page.html` is the page (stored as `index.html`); for any other file the field name is its
+  path (`-F img/a.png=@a.png`). `-F files=@name` keeps the filename.
 - Rollback: `POST /api/v1/artifacts/:id/rollback {version, base_version?}` publishes a new version whose
   files equal the old one. History is never rewritten.
 - `label` is a short note for the version picker ("fix chart colors").

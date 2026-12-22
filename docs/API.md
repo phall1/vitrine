@@ -124,9 +124,10 @@ All URLs use `APP_ORIGIN` / `CONTENT_ORIGIN`, which may differ from the address 
 
 ### Artifacts
 - `GET /artifacts?scope=mine|public&query=&cursor=&limit=` → `{artifacts, next_cursor}` (newest updated first; `limit` ≤ 200)
-- `POST /artifacts {title?, icon?, visibility?, label?, files}` → `201`. `index.html` required. Defaults: title `Untitled`, icon `page`, visibility `private`.
+- `POST /artifacts {title?, icon?, visibility?, label?, files}` → `201`. `index.html` required. Defaults: title from the page's `<title>` (else `Untitled`), icon `page`, visibility `private`.
   Multipart also accepted: fields `title`/`icon`/`visibility`/`label`; each file part's path is its field
-  name, or its filename when the field is `files`/`file` (e.g. `curl -F "files=@index.html" -F "css/a.css=@a.css"`).
+  name, or its filename when the field is `files`/`file`; an `.html` file sent as `file` becomes `index.html`
+  (e.g. `curl -F file=@page.html -F css/a.css=@a.css`).
 - `GET /artifacts/:id` → Artifact
 - `GET /artifacts/:id/viewer?version=` → viewer bootstrap used by the `/app` viewer:
   `{artifact, version, versions: [{id, label, created_at}], src, sandbox, viewer: {id, isOwner, canWrite}, vn, urls: {viewer, raw}}`.
