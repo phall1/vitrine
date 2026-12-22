@@ -5,6 +5,7 @@ import { requireAdmin, requireAuth } from "./auth";
 import { SANDBOX, appOrigin, artifactUrls, contentOrigin, mintBridgeNonce, signSegment } from "./content";
 import type { AppEnv } from "./env";
 import { AGENTS_MD, GUIDE_MD } from "./generated/assets";
+import { htmlTitle } from "./html-title";
 import { openapi } from "./openapi";
 import { registerStorageRoutes, viewerInfo } from "./storage";
 import {
@@ -89,18 +90,13 @@ export function parseContentType(v: unknown, index: number): string | undefined 
 
 const META_FIELDS = new Set(["title", "icon", "label", "visibility", "base_version", "mode", "remove", "files", "file"]);
 
-/** Path of a multipart file part: its field name, or its filename for "files"/"file". An HTML page sent as "file" is the entry point. */
-function partPath(name: string, filename: string): string {
-  if (name === "file" && /\.html?$/i.test(filename)) return "index.html";
-  return META_FIELDS.has(name) ? filename : name;
-}
-
 /** Multipart: metadata as plain fields, files as file parts (`curl -F file=@page.html -F img/a.png=@a.png`). */
 async function multipartBody(c: Context<AppEnv>): Promise<{ body: Record<string, unknown>; files: InputFile[] }> {
   const form = await c.req.formData();
   const body: Record<string, unknown> = {};
   const files: InputFile[] = [];
   const remove: string[] = [];
+  const pages: InputFile[] = [];
   for (const [name, value] of form.entries()) {
     if (typeof value === "string") {
       if (name === "remove") remove.push(value);
@@ -108,26 +104,20 @@ async function multipartBody(c: Context<AppEnv>): Promise<{ body: Record<string,
       continue;
     }
     const file = value as File;
-    files.push({ path: partPath(name, file.name), bytes: new Uint8Array(await file.arrayBuffer()) });
+    const input = { path: META_FIELDS.has(name) ? file.name : name, bytes: new Uint8Array(await file.arrayBuffer()) };
+    files.push(input);
+    if (name === "file" && /\.html?$/i.test(input.path)) pages.push(input);
   }
+  // One HTML page sent as "file" is the entry point, whatever it is called.
+  if (pages.length === 1 && !files.some((f) => f.path === "index.html")) pages[0]!.path = "index.html";
   if (remove.length) body.remove = remove;
   return { body, files };
 }
 
-/** The <title> of the uploaded index.html, cut to the title limit. */
-function pageTitle(files: InputFile[]): string | undefined {
-  const index = files.find((f) => f.path === "index.html");
-  const raw = index && /<title[^>]*>([^<]*)<\/title>/i.exec(new TextDecoder().decode(index.bytes))?.[1];
-  return raw ? decodeEntities(raw).replace(/\s+/g, " ").trim().slice(0, LIMITS.maxTitleLength) || undefined : undefined;
-}
-
-const ENTITIES: Record<string, string> = { lt: "<", gt: ">", quot: '"', "#39": "'", amp: "&" };
-const decodeEntities = (s: string) => s.replace(/&(lt|gt|quot|#39|amp);/g, (_, e: string) => ENTITIES[e]!);
-
 async function readPublishBody(c: Context<AppEnv>, required: boolean) {
   const ct = c.req.header("content-type") ?? "";
   if (ct.startsWith("multipart/form-data")) return multipartBody(c);
-  const body = await jsonBody(c);
+  const body = await jsonBody(c, " (to upload a file as it is, use multipart: curl -F file=@page.html)");
   return { body, files: parseJsonFiles(body.files, required) };
 }
 
@@ -300,7 +290,7 @@ api.post("/artifacts", async (c) => {
   const { body, files } = await readPublishBody(c, true);
   const r = await createArtifact(c.env, {
     owner: auth.principal,
-    title: validateTitle(body.title) ?? pageTitle(files) ?? "Untitled",
+    title: validateTitle(body.title) ?? htmlTitle(files.find((f) => f.path === "index.html")?.bytes) ?? "Untitled",
     icon: validateIcon(body.icon) ?? "page",
     visibility: validateVisibility(body.visibility) ?? "private",
     label: validateLabel(body.label),

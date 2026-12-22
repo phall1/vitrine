@@ -30,13 +30,13 @@ export const bad = (message: string, extra?: Record<string, unknown>) =>
   new ApiError(400, "invalid_request", message, extra);
 export const notFound = (what = "artifact") => new ApiError(404, "not_found", `${what} not found`);
 
-/** Parses a JSON object request body or throws 400 invalid_request. */
-export async function jsonBody(c: Context): Promise<Record<string, unknown>> {
+/** Parses a JSON object request body or throws 400 invalid_request; `hint` ends the message when it isn't JSON. */
+export async function jsonBody(c: Context, hint = ""): Promise<Record<string, unknown>> {
   let body: unknown;
   try {
     body = await c.req.json();
   } catch {
-    throw bad("request body must be valid JSON (to upload a file as it is, use multipart: curl -F file=@page.html)");
+    throw bad(`request body must be valid JSON${hint}`);
   }
   if (!body || typeof body !== "object" || Array.isArray(body)) throw bad("request body must be a JSON object");
   return body as Record<string, unknown>;

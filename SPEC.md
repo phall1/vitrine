@@ -33,8 +33,8 @@ packages/cli      `vitrine` CLI (Bun, zero deps beyond fetch), thin over the API
 packages/shared   types + API client + dependency-free hosting descriptors (src/hosting.ts)
 infra/            alchemy.run.ts: hoster registry (`local`, `cloudflare`, `portable`); src/hosters/;
                   custom resources; runtime/serve.ts Miniflare runner
-docs/             GUIDE.md (rules agents read before publishing), API.md, HOSTING.md, FRONTEND.md
-docs/AGENTS.md            the one short page agents read; served at /, /llms.txt, /api/v1/guide and (as a skill) /skill.md
+docs/             AGENTS.md (the one short page agents read; served at /, /llms.txt, /api/v1/guide and, as a skill,
+                  /skill.md), GUIDE.md (details by topic), API.md, HOSTING.md, FRONTEND.md
 evals/            eval harness: agents build artifacts via vitrine only; Playwright render check
 ```
 

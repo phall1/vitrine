@@ -34,7 +34,7 @@ The same API is available as:
 
 - **MCP**: `claude mcp add --transport http vitrine https://your-host/mcp`, or point any MCP client there. It opens a
   page for you to approve; a client without OAuth can send `Authorization: Bearer <token>` instead.
-- **CLI** (needs Bun): `curl -fsSL https://your-host/cli/vitrine.js -o ~/.local/bin/vitrine && chmod +x ~/.local/bin/vitrine`,
+- **CLI** (needs Bun): `mkdir -p ~/.local/bin && curl -fsSL https://your-host/cli/vitrine.js -o ~/.local/bin/vitrine && chmod +x ~/.local/bin/vitrine`,
   then `vitrine login` and `vitrine publish page.html`.
 - **Skill**: save `https://your-host/skill.md` as `vitrine/SKILL.md` in your skills folder, and agents will know about
   the site without being told.

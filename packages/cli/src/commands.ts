@@ -76,6 +76,14 @@ function publishedSummary(res: unknown, verb: string, id?: string): string {
 
 const verboseOption = { type: "boolean", desc: "Include the full file manifest (sha256, sizes) in --json output" } as const;
 
+const shellQuote = (s: string) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, "'\\''")}'`);
+
+/** `vitrine publish` for this target again, with the given flags kept (without --path a page would land on index.html). */
+function publishCommand(target: string, id: string, v: ParsedValues, flags: string[]): string {
+  const kept = flags.flatMap((f) => [str(v[f]) ?? strs(v[f])].flat().map((value) => ` --${f} ${shellQuote(value)}`));
+  return `vitrine publish ${shellQuote(target)} --id ${id}${kept.join("")}`;
+}
+
 /** The given --base, or a usage error that names the live version and the command to retry (`retry` precedes --base). */
 async function requireBase(ctx: Ctx, base: string | undefined, id: string, retry: string): Promise<string> {
   if (base) return base;
@@ -311,15 +319,16 @@ const publish: CommandDef = {
         [
           publishedSummary(res, "Created"),
           `files:   ${coll.files.length} (${coll.totalBytes} bytes)`,
-          `Next update: vitrine publish ${target} --id ${art?.id ?? "<id>"} --base ${versionIdOf(res) ?? "<version>"}`,
+          `Next update: ${publishCommand(target!, art?.id ?? "<id>", v, ["path"])} --base ${versionIdOf(res) ?? "<version>"}`,
         ].join("\n"),
       );
       return;
     }
     ctx.artifactId = id;
-    const base = await requireBase(ctx, str(v.base), id, `vitrine publish ${target} --id ${id}`);
+    const again = publishCommand(target!, id, v, ["path", "mode", "remove", "title", "icon", "label"]);
+    const base = await requireBase(ctx, str(v.base), id, again);
     ctx.baseVersion = base;
-    ctx.conflictHint = `Re-read the artifact (vitrine pull ${id} <dir> or vitrine cat ${id}), reapply your change, then retry: vitrine publish ${target} --id ${id} --base <live_version>`;
+    ctx.conflictHint = `Re-read the artifact (vitrine pull ${id} <dir> or vitrine cat ${id}), reapply your change, then retry: ${again} --base <live_version>`;
     const mode = (str(v.mode) ?? (coll.kind === "dir" ? "replace" : "patch")) as PublishMode;
     if (mode !== "patch" && mode !== "replace") throw new UsageError("--mode must be patch or replace");
     if (mode === "replace" && !hasIndex) throw new UsageError("--mode replace needs index.html in the upload");
@@ -345,7 +354,7 @@ const publish: CommandDef = {
       [
         publishedSummary(res, "Published", id),
         `mode:    ${mode}, ${coll.files.length} file(s) uploaded${remove.length ? `, ${remove.length} removed` : ""}`,
-        `Next update: vitrine publish ${target} --id ${id} --base ${newVersion ?? "<version>"}`,
+        `Next update: ${publishCommand(target!, id, v, ["path", "mode"])} --base ${newVersion ?? "<version>"}`,
       ].join("\n"),
     );
   },

@@ -169,7 +169,7 @@ function appHeader(route: Route): HTMLElement {
     h("a", { href, class: `nav-link${active[route.name] === href ? " on" : ""}` }, label),
   );
   const guideHref =
-    transport.mode === "live" ? "/api/v1/guide" : "https://github.com/phall1/vitrine/blob/main/docs/GUIDE.md";
+    transport.mode === "live" ? "/api/v1/guide" : "https://github.com/phall1/vitrine#use-it-from-an-agent";
   navLinks.push(
     h("a", { href: guideHref, target: "_blank", rel: "noopener", class: "nav-link nav-external" }, "Guide", h("span", { "aria-hidden": "true" }, " ↗")),
   );

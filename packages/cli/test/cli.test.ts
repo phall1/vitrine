@@ -63,9 +63,15 @@ describe("cli against mock server", () => {
     const pub = await cli(["publish", page, "--id", artifact.id]);
     expect(pub.code).toBe(2);
     expect(pub.stderr).toContain(`vitrine publish ${page} --id ${artifact.id} --base ${version.id}`);
+    const about = join(tmp(), "about us.html");
+    writeFileSync(about, "<p>");
+    const kept = ["publish", about, "--id", artifact.id, "--path", "about.html", "--label", "it's new"];
+    expect((await cli(kept)).stderr).toContain(`vitrine publish '${about}' --id ${artifact.id} --path about.html --label 'it'\\''s new' --base ${version.id}`);
+    expect((await cli([...kept, "--base", "v_stale"])).stderr).toContain("--path about.html --label");
     const edit = await cli(["edit", artifact.id, "--old", "a", "--new", "b"]);
     expect(edit.code).toBe(2);
     expect(edit.stderr).toContain(`--base ${version.id}`);
+    expect((await cli([...kept, "--base", version.id])).stdout).toMatch(/Next update: .* --path about\.html --base/);
     expect((await cli(["publish", page, "--id", "nope"])).stderr).toContain("no such artifact");
   });
 

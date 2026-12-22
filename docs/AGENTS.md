@@ -8,9 +8,11 @@ You publish HTML pages here and give people the link. This page is all you need.
 curl -sS {{ORIGIN}}/api/v1/artifacts -H "Authorization: Bearer $VITRINE_TOKEN" -F file=@page.html
 ```
 
-Give the person `urls.viewer` from the reply. No token yet: see "Get access" below. Connected over MCP: call `publish` instead.
+Give the person `urls.viewer` from the reply. Connected over MCP: call `publish` instead.
 
-- The title comes from the page's `<title>`. Send any other files under the relative path the page uses: `-F css/site.css=@css/site.css`.
+No `$VITRINE_TOKEN`? Use the `token` in `~/.config/vitrine/config.json` if the `url` beside it is {{ORIGIN}}. Otherwise see "Get access" below.
+
+- The title comes from the page's `<title>`. Send any other files under the path the page uses, `-F css/site.css=@css/site.css`, and keep those paths relative (`css/site.css`, not `/css/site.css`).
 - Keep the page self-contained: other sites may be blocked, and cookies and `localStorage` throw. To save data, use `window.vitrine.storage` ({{ORIGIN}}/api/v1/guide?topic=storage).
 - A new page is private: its link opens for the person whose access you use, once they're signed in. Share it only if they ask: `curl -sS -X PATCH {{ORIGIN}}/api/v1/artifacts/ID -H "Authorization: Bearer $VITRINE_TOKEN" -H 'Content-Type: application/json' -d '{"visibility":"unlisted"}'` lets anyone with the link see it.
 
@@ -40,7 +42,7 @@ Show the person `verification_uri_complete` and `user_code`, and ask them to ope
 curl -sS {{ORIGIN}}/api/v1/oauth/token -d grant_type=urn:ietf:params:oauth:grant-type:device_code -d device_code=<device_code>
 ```
 
-Keep the token private (a 0600 file or an environment variable). It lasts 90 days. You act as the person who approved you, without admin rights. They can disconnect you at {{ORIGIN}}/connect.
+Save it for later sessions as `{"url":"{{ORIGIN}}","token":"<access_token>"}` in `~/.config/vitrine/config.json`, mode 0600 (the CLI uses the same file; don't replace one for another server). It lasts 90 days. You act as the person who approved you, without admin rights. They can disconnect you at {{ORIGIN}}/connect.
 
 Two other ways in, with the same approval:
 
@@ -49,6 +51,6 @@ Two other ways in, with the same approval:
 
 ## Only if you need it
 
-- One topic at a time, {{ORIGIN}}/api/v1/guide?topic=NAME: storage, editing, publishing-versions, files-and-structure, isolation, visibility, limits, errors, mcp-quickstart
+- One topic at a time, {{ORIGIN}}/api/v1/guide?topic=NAME: storage, editing, concurrency, publishing-versions, files-and-structure, self-contained-html, isolation, visibility, urls, limits, errors, mcp-quickstart
 - Every route: {{ORIGIN}}/api/v1/openapi.json
 - To remember this for next time, save {{ORIGIN}}/skill.md as a skill.

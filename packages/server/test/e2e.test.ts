@@ -589,6 +589,10 @@ describe("publish a page with curl -F file=@page.html", () => {
     expect(kept.json.artifact.title).toBe("Mine");
     expect(kept.json.version.file_count).toBe(2);
     expect((await send("/artifacts", [["files", page("<p>")]])).json).toMatchObject({ error: "missing_index", message: expect.stringContaining("-F file=@page.html") });
+    const two = await send("/artifacts", [["file", page("<p>", "index.html")], ["file", page("<p>", "about.html")]]);
+    expect(two.json.version.file_count).toBe(2);
+    const edits = await fetch(`${main.url}/api/v1/artifacts/${kept.json.artifact.id}/edits`, { method: "POST", headers: { authorization: `Bearer ${alice}` }, body: "{" });
+    expect(((await edits.json()) as Json).message).toBe("request body must be valid JSON");
     const raw = await fetch(`${main.url}/api/v1/artifacts`, { method: "POST", headers: { authorization: `Bearer ${alice}` }, body: "<h1>raw</h1>" });
     expect(((await raw.json()) as Json).message).toContain("-F file=@page.html");
   });
