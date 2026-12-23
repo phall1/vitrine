@@ -49,6 +49,10 @@ describe("cli against mock server", () => {
     const dir = tmp();
     writeFileSync(join(dir, "a.css"), "x");
     expect((await cli(["publish", dir])).code).toBe(2); // no index.html
+    writeFileSync(join(dir, "data.json"), '{"format":"other"}');
+    expect((await cli(["publish", join(dir, "data.json")])).code).toBe(2);
+    writeFileSync(join(dir, "world.json"), '{"format":"holorune.world/1","world":{}}');
+    expect((await cli(["publish", join(dir, "world.json")])).code).toBe(0); // the server adds its page
     expect((await cli(["publish", join(dir, "a.css"), "--base", "v"])).code).toBe(2); // --base without --id
     const r = await cli(["publish", join(dir, "a.css"), "--id", "x", "--base", "v", "--mode", "weird"]);
     expect(r.code).toBe(2);

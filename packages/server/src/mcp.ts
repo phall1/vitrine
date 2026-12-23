@@ -10,6 +10,7 @@ export type ApiCall = (method: string, path: string, body?: unknown) => Promise<
 // Shared rules live here once (sent as server instructions) and in the guide; tool descriptions stay short.
 const RULES = [
   "vitrine hosts HTML artifacts. To publish: call publish with files [{path: \"index.html\", content}], then give the user urls.viewer from the result. No other call is needed first.",
+  "A HoloRune world (.json with format holorune.world/1) sent as the only file needs no page: it opens in the shared player.",
   "Pages: index.html required; relative paths for your own assets; no external network; they run sandboxed (no cookies/localStorage) and persist state with window.vitrine.storage.",
   "Concurrency: changes to an existing artifact take base_version = its live_version (required for publish and edit; optional for set_visibility and rollback). On 409 conflict, get_artifact and retry on the returned live_version.",
   "New artifacts are private (only the owner can open the link); share only when the user asks. Never build URLs yourself: the public origin may differ from the endpoint you call.",
@@ -128,7 +129,7 @@ export function buildMcpServer(call: ApiCall): McpServer {
         base_version: z.string().optional().describe("Required with id: current live_version"),
         title: z.string().optional(),
         icon: z.string().optional().describe("One short word, e.g. chart"),
-        files: z.array(fileSchema).describe("Files to write; a new artifact must include index.html"),
+        files: z.array(fileSchema).describe("Files to write; a new artifact must include index.html, or be one HoloRune world"),
         mode: z.enum(["patch", "replace"]).optional(),
         remove: z.array(z.string()).optional().describe("Paths to delete (patch mode)"),
         label: z.string().optional().describe("Short version label"),

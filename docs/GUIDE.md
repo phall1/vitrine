@@ -37,6 +37,10 @@ claude mcp add --transport http vitrine "$VITRINE_URL/mcp"
   anything that is not a plain media type is `400 invalid_content_type`.
 - Directory URLs serve `index.html` inside them, so `docs/` serves `docs/index.html`.
 - Files are stored content-addressed (sha256); re-sending an unchanged file costs nothing.
+- A HoloRune world (JSON whose `format` is `holorune.world/1`) sent as the only file needs no `index.html`.
+  It is stored as `world.json` with a small page that opens it in this server's player. Send a new world the
+  same way to update it. Each version keeps the player build it was made with. The player draws meshes and
+  paths, and says on the page when a world needs more, so open the link once to check.
 
 ## Self-contained HTML
 

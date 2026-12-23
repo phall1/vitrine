@@ -106,7 +106,7 @@ evals/            eval harness: agents build artifacts via vitrine only; Playwri
 ## HTTP API (JSON, all under /api/v1)
 - `GET  /artifacts?query=&cursor=&limit=` — list mine (+ public with `?scope=public`)
 - `POST /artifacts` — create. Body: `{title, icon?, files: [{path, content, encoding?:"utf8"|"base64"}], label?}`
-  or multipart. `index.html` required. Returns artifact + version + urls.
+  or multipart. `index.html` required, unless the only file is a HoloRune world (see docs/API.md). Returns artifact + version + urls.
 - `GET  /artifacts/:id` — metadata, live_version, visibility, urls (no content)
 - `GET  /artifacts/:id/viewer?version=` — viewer bootstrap: `{artifact, version, versions, src, sandbox, viewer, vn, urls}`;
   `src` is the signed content URL for private artifacts, `vn` the per-load storage-bridge nonce

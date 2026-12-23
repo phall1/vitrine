@@ -14,6 +14,7 @@ No `$VITRINE_TOKEN`? Use the `token` in `~/.config/vitrine/config.json` if the `
 
 - The title comes from the page's `<title>`. Send any other files under the path the page uses, `-F css/site.css=@css/site.css`, and keep those paths relative (`css/site.css`, not `/css/site.css`).
 - Keep the page self-contained: other sites may be blocked, and cookies and `localStorage` throw. To save data, use `window.vitrine.storage` ({{ORIGIN}}/api/v1/guide?topic=storage).
+- A HoloRune world (`holo export` JSON) needs no page: send it alone with `-F file=@world.json` and it opens in the player here.
 - A new page is private: its link opens for the person whose access you use, once they're signed in. Share it only if they ask: `curl -sS -X PATCH {{ORIGIN}}/api/v1/artifacts/ID -H "Authorization: Bearer $VITRINE_TOKEN" -H 'Content-Type: application/json' -d '{"visibility":"unlisted"}'` lets anyone with the link see it.
 
 ## Change a page, keeping its link

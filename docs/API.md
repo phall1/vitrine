@@ -128,6 +128,8 @@ All URLs use `APP_ORIGIN` / `CONTENT_ORIGIN`, which may differ from the address 
   Multipart also accepted: fields `title`/`icon`/`visibility`/`label`; each file part's path is its field
   name, or its filename when the field is `files`/`file`; an `.html` file sent as `file` becomes `index.html`
   (e.g. `curl -F file=@page.html -F css/a.css=@a.css`).
+  A HoloRune world (`"format": "holorune.world/1"`, first or last key) sent as the only file needs no
+  `index.html`: it is stored as `world.json` beside a generated page, and its file name is the default title.
 - `GET /artifacts/:id` → Artifact
 - `GET /artifacts/:id/viewer?version=` → viewer bootstrap used by the `/app` viewer:
   `{artifact, version, versions: [{id, label, created_at}], src, sandbox, viewer: {id, isOwner, canWrite}, vn, urls: {viewer, raw}}`.
@@ -184,6 +186,7 @@ Keys may contain `/` (URL-encode them).
 - HTML responses get the `window.vitrine` bridge shim injected after `<head>`. The viewer loads the frame
   with `?vn=<nonce>` (fresh per load); the shim echoes it and the viewer answers only the current nonce,
   rotating it when the frame navigates. HTML served with `vn` is `Cache-Control: no-store`.
+- `/a/-/holorune/<build>/{gpu.js,player.js,player.wasm}`: the shared HoloRune player, same headers, `immutable`.
 - `/favicon.ico` and `/favicon.svg` are served on both origins.
 - With `CONTENT_ORIGIN` set: `/a/…` on the app host redirects to the content host; the content host serves nothing but `/a/…`.
 

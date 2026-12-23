@@ -8,6 +8,7 @@ import {
   VitrineClient,
   artifactOf,
   htmlTitle,
+  isHoloruneWorld,
   listOf,
   nextCursor,
   urlsOf,
@@ -266,6 +267,7 @@ const publish: CommandDef = {
     "Without --id: creates a new artifact (private by default) from a directory or a single HTML file.\n" +
     "  A directory uploads every file (recursively; dotfiles and node_modules are skipped) and must contain\n" +
     "  index.html. A single .html file is uploaded as index.html. Binary files are sent base64.\n" +
+    "  A HoloRune world (`holo export`) needs no page: it opens in the server's player.\n" +
     "  Title defaults to the HTML <title>, else the file/directory name.\n" +
     "With --id: publishes a new version. --base must be the current live version (see `vitrine get ID`);\n" +
     "  if someone published since, the server answers 409 and the CLI prints the live version and exits 3:\n" +
@@ -287,13 +289,16 @@ const publish: CommandDef = {
   examples: [
     "vitrine publish ./report.html --title 'Q3 report'",
     "vitrine publish ./site/",
+    "vitrine publish ./world.json --title 'Bubble sort'",
     "vitrine publish ./site/ --id 3f2c... --base v_01J... --label 'fix chart colors'",
     "vitrine publish ./logo.svg --id 3f2c... --base v_01J... --path img/logo.svg",
   ],
   args: [1, 1],
   async run(ctx, [target], v) {
     const coll = collect(resolve(ctx.io.cwd, target!), { path: str(v.path) });
-    const hasIndex = coll.files.some((f) => f.path === "index.html");
+    const [only] = coll.files;
+    const isWorld = coll.files.length === 1 && only!.encoding === "utf8" && isHoloruneWorld(only!.content);
+    const hasIndex = isWorld || coll.files.some((f) => f.path === "index.html");
     const id = str(v.id);
     const client = ctx.client();
     if (!id) {

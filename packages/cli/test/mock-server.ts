@@ -67,7 +67,7 @@ export function startMockServer() {
       }
       if (seg.length === 1 && req.method === "POST") {
         const files = decode(body.files);
-        if (!files["index.html"]) return err(400, "missing_index", "index.html required");
+        if (!files["index.html"] && !files["world.json"]) return err(400, "missing_index", "index.html required");
         const id = crypto.randomUUID();
         const a: Art = { id, title: body.title, icon: body.icon ?? null, visibility: "private", live_version: "", versions: [], deleted: false, kv: new Map() };
         const v = newVersion(null, files, body.label);

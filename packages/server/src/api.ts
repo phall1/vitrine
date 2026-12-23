@@ -6,6 +6,7 @@ import { SANDBOX, appOrigin, artifactUrls, contentOrigin, mintBridgeNonce, signS
 import type { AppEnv } from "./env";
 import { AGENTS_MD, GUIDE_MD } from "./generated/assets";
 import { htmlTitle } from "../../shared/src/html-title";
+import { placeWorld } from "./holorune";
 import { openapi } from "./openapi";
 import { registerStorageRoutes, viewerInfo } from "./storage";
 import {
@@ -125,6 +126,9 @@ async function multipartBody(c: Context<AppEnv>): Promise<PublishBody> {
 function placePage({ page }: PublishBody, existing: FileMap = {}): void {
   if (page && !existing[page.path]) page.path = "index.html";
 }
+
+/** A world has no title of its own, so its file's name stands in. */
+const fileTitle = (path: string) => path.split("/").pop()!.replace(/\.[^.]*$/, "").slice(0, LIMITS.maxTitleLength) || undefined;
 
 async function readPublishBody(c: Context<AppEnv>, required: boolean): Promise<PublishBody> {
   const ct = c.req.header("content-type") ?? "";
@@ -302,9 +306,11 @@ api.post("/artifacts", async (c) => {
   const sent = await readPublishBody(c, true);
   placePage(sent);
   const { body, files } = sent;
+  const world = files[0]?.path;
+  const isWorld = placeWorld(files);
   const r = await createArtifact(c.env, {
     owner: auth.principal,
-    title: validateTitle(body.title) ?? htmlTitle(files.find((f) => f.path === "index.html")?.bytes, LIMITS.maxTitleLength) ?? "Untitled",
+    title: validateTitle(body.title) ?? (isWorld ? fileTitle(world!) : undefined) ?? htmlTitle(files.find((f) => f.path === "index.html")?.bytes, LIMITS.maxTitleLength) ?? "Untitled",
     icon: validateIcon(body.icon) ?? "page",
     visibility: validateVisibility(body.visibility) ?? "private",
     label: validateLabel(body.label),
@@ -438,15 +444,19 @@ api.post("/artifacts/:id/versions", async (c) => {
   const base = requireBase(a, body.base_version);
   const mode = body.mode ?? "patch";
   if (mode !== "patch" && mode !== "replace") throw bad('mode must be "patch" or "replace"');
-  const remove = strList(body.remove, "remove");
+  const remove = strList(body.remove, "remove").map(validatePath);
   if (!files.length && !remove.length && mode === "patch") throw bad("nothing to publish: give files and/or remove");
   const baseVersion = await resolveVersion(c.env, a, base);
-  placePage(sent, mode === "patch" ? baseVersion.files : {});
+  const existing = mode === "patch" ? baseVersion.files : {};
+  placePage(sent, existing);
+  // A world replaces world.json and its page, so removing either in the same call is already done.
+  const kept = Object.fromEntries(Object.entries(existing).filter(([path]) => !remove.includes(path)));
+  const isWorld = placeWorld(files, kept);
   const hashed = await hashFiles(files);
   const r = await commitVersion(c.env, {
     artifact: a,
     base,
-    map: mergeFiles(baseVersion.files, hashed, mode, remove),
+    map: mergeFiles(baseVersion.files, hashed, mode, isWorld ? remove.filter((path) => !files.some((f) => f.path === path)) : remove),
     blobs: hashed,
     label: validateLabel(body.label),
     principal: auth.principal,

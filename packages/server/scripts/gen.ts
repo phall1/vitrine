@@ -5,6 +5,7 @@
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { extname, join } from "node:path";
 import { DIST_DIR, buildWeb, frontendDistOverride } from "../../web/build.ts";
+import { holoruneModule } from "./holorune.ts";
 import { contentTypeFor, isTextContentType, listFiles, validateFrontendDir } from "../../web/contract.ts";
 
 const root = join(import.meta.dir, "..");
@@ -35,6 +36,7 @@ const out =
   `export const MIGRATIONS: { name: string; sql: string }[] = ${JSON.stringify(migrations, null, 1)};\n`;
 mkdirSync(join(root, "src/generated"), { recursive: true });
 writeFileSync(join(root, "src/generated/assets.ts"), out);
+writeFileSync(join(root, "src/generated/holorune.ts"), holoruneModule());
 
 const override = frontendDistOverride();
 let webDir = override ?? DIST_DIR;

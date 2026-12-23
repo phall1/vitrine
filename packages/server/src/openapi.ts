@@ -21,7 +21,7 @@ const formOrJson = (schema: unknown) => ({ content: { "application/x-www-form-ur
 /** Publish bodies: JSON, or multipart with the same fields plus one part per file. */
 const publishBody = (schema: { type: string; required?: string[]; properties: Record<string, unknown> }) => {
   const { files: _files, ...fields } = schema.properties;
-  const file = { type: "string", format: "binary", description: "The page: an .html file sent as `file` becomes index.html. Send other files under their path as the field name." };
+  const file = { type: "string", format: "binary", description: "The page: an .html file sent as `file` becomes index.html. A HoloRune world sent alone becomes world.json and opens in the shared player. Send other files under their path as the field name." };
   return { required: true, content: { "multipart/form-data": { schema: { type: "object", required: (schema.required ?? []).filter((name) => name !== "files"), properties: { file, ...fields } } }, ...json(schema) } };
 };
 

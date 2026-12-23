@@ -556,6 +556,68 @@ describe("multipart", () => {
   });
 });
 
+describe("publish a HoloRune world on its own", () => {
+  const world = (n: number) => JSON.stringify({ format: "holorune.world/1", world: { entities: {}, time: n } });
+  const send = async (path: string, name: string, text: string, fields: Record<string, string> = {}) => {
+    const form = new FormData();
+    form.append("file", new File([text], name));
+    for (const [k, v] of Object.entries(fields)) form.append(k, v);
+    const res = await fetch(`${main.url}/api/v1${path}`, { method: "POST", headers: { authorization: `Bearer ${alice}` }, body: form });
+    return { status: res.status, json: (await res.json()) as Json };
+  };
+  const files = async (id: string) => (await call("GET", `/api/v1/artifacts/${id}/files`, { token: alice })).json.files as Json;
+  const read = async (id: string, path: string) => (await call("GET", `/api/v1/artifacts/${id}/files/${path}`, { token: alice })).text;
+
+  test("it gets a small page on the shared player, and an update under any name replaces it", async () => {
+    const made = await send("/artifacts", "bubble-sort.json", world(1), { visibility: "unlisted" });
+    expect(made.status).toBe(201);
+    const { id, title, live_version } = made.json.artifact;
+    expect(title).toBe("bubble-sort");
+    const before = await files(id);
+    expect(Object.keys(before).sort()).toEqual(["index.html", "world.json"]);
+    expect(before["index.html"].size).toBeLessThan(600);
+
+    const html = await read(id, "index.html");
+    const scripts = [...html.matchAll(/ src="([^"]+)"/g)].map((m) => new URL(m[1], `${main.url}/a/${id}/live/`));
+    expect(scripts).toHaveLength(2);
+    for (const url of [...scripts, new URL("player.wasm", scripts[1])]) {
+      const res = await fetch(url);
+      expect(res.status).toBe(200);
+      expect(res.headers.get("cache-control")).toContain("immutable");
+      expect(res.headers.get("access-control-allow-origin")).toBe("*");
+      expect(res.headers.get("content-security-policy")).toBe(SANDBOX_CSP);
+      expect((await res.arrayBuffer()).byteLength).toBeGreaterThan(1000);
+    }
+    for (const path of ["nope/player.js", "constructor", ""]) expect((await fetch(`${main.url}/a/-/holorune/${path}`)).status).toBe(404);
+
+    const next = await send(`/artifacts/${id}/versions`, "take-2.json", world(2), { base_version: live_version });
+    expect(next.status).toBe(201);
+    expect(await read(id, "world.json")).toBe(world(2));
+    expect(await files(id)).toMatchObject({ "index.html": before["index.html"] });
+    expect(next.json.version.file_count).toBe(2);
+
+    const swap = await send(`/artifacts/${id}/versions`, "take-3.json", world(3), { base_version: next.json.artifact.live_version, remove: "world.json" });
+    expect(swap.json.version.file_count).toBe(2);
+    expect(await read(id, "world.json")).toBe(world(3));
+  });
+
+  test("a world beside someone's own page stays a plain file; other JSON still needs a page", async () => {
+    const own = await send("/artifacts", "page.html", "<h1>mine</h1>");
+    const { id, live_version } = own.json.artifact;
+    expect((await send(`/artifacts/${id}/versions`, "scene.json", world(1), { base_version: live_version })).status).toBe(201);
+    expect(Object.keys(await files(id)).sort()).toEqual(["index.html", "scene.json"]);
+    expect(await read(id, "index.html")).toBe("<h1>mine</h1>");
+    const live = (await call("GET", `/api/v1/artifacts/${id}`, { token: alice })).json.live_version;
+    const taken = await send(`/artifacts/${id}/versions`, "w.json", world(2), { base_version: live, remove: "index.html" });
+    expect(taken.status).toBe(201);
+    expect(Object.keys(await files(id)).sort()).toEqual(["index.html", "scene.json", "world.json"]);
+    expect((await send("/artifacts", "data.json", '{"format":"other"}')).json.error).toBe("missing_index");
+    const json = await call("POST", "/api/v1/artifacts", { token: alice, body: { title: "Mine", files: [{ path: "a/w.json", content: world(3) }] } });
+    expect(json.json.artifact.title).toBe("Mine");
+    expect(Object.keys(await files(json.json.artifact.id)).sort()).toEqual(["index.html", "world.json"]);
+  });
+});
+
 describe("publish a page with curl -F file=@page.html", () => {
   const send = async (path: string, parts: [string, string | File][]) => {
     const form = new FormData();

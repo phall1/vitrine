@@ -2,6 +2,7 @@
 import type { Context } from "hono";
 import { getSigningKey } from "./db";
 import type { AppEnv, Env } from "./env";
+import { playerFile } from "./holorune";
 import { type ArtifactRow, getArtifact, getVersion } from "./store";
 import { b64urlEncode, safeEqual } from "./util";
 
@@ -145,6 +146,7 @@ export async function serveContent(c: Context<AppEnv>): Promise<Response> {
   }
   const parts = url.pathname.split("/"); // ["", "a", id, seg, ...rest]
   const [, , id, seg] = parts;
+  if (id === "-" && seg === "holorune") return playerFile(c, parts.slice(4).join("/")) ?? plain(404, "not found");
   if (!id || !seg) return plain(404, "not found");
   if (parts.length === 4) return c.redirect(`${url.pathname}/${url.search}`, 301);
   let path: string;

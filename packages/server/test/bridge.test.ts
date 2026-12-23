@@ -146,3 +146,20 @@ describe("storage bridge in the viewer", () => {
     await ctx.close();
   });
 });
+
+describe("a HoloRune world in the viewer", () => {
+  test("a world published alone plays in the shared player", async () => {
+    const content = await Bun.file(new URL("bubble-sort.holorune.json", import.meta.url)).text();
+    const made = await api("POST", "/api/v1/artifacts", { visibility: "unlisted", files: [{ path: "bubble-sort.json", content }] });
+    expect(made.artifact.title).toBe("bubble-sort");
+    const ctx = await browser.newContext();
+    const { frame } = await openViewer(ctx, made.artifact.id);
+    await frame.waitForFunction("document.querySelector('.label:not([hidden])') || !document.querySelector('#error')?.hidden", undefined, { timeout: 15_000 });
+    const seen = await frame.evaluate(`({
+      error: document.querySelector("#error").textContent,
+      labels: [...document.querySelectorAll(".label:not([hidden])")].map((l) => Number(l.textContent)).sort((a, b) => a - b),
+    })`);
+    expect(seen).toEqual({ error: "", labels: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] });
+    await ctx.close();
+  }, 30_000);
+});
