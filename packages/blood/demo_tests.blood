@@ -1,0 +1,12 @@
+namespace vitrine_web
+
+test "the public demo wing hides unlisted pieces" {
+    let file = demo_seed_file()
+    let pub = demo_artifacts(file, "public")
+    assert pub.len() == 3
+    let all = demo_artifacts(file, "mine")
+    assert all.len() == 4
+    let opened = demo_open(file, "4a7f9c21-3e5b-4d8a-9f1c-2b6d8e0a1c44", "")
+    assert opened.title == "Tide Chart"
+    assert opened.src == "/demo/a/tide-chart/index.html"
+}

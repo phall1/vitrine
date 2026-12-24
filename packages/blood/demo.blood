@@ -94,3 +94,43 @@ pub fn demo_artifacts(file: DemoFile, scope: str) -> Vec<Artifact> {
 pub fn demo_encode(file: DemoFile) -> str {
     std.json.encode(file)
 }
+
+fn find_record(file: DemoFile, id: str) -> DemoRecord {
+    let i: u64 = 0
+    while i < file.artifacts.len() {
+        let r = file.artifacts.get_cloned(i) ?? DemoRecord {}
+        if r.id == id { return r }
+        i += 1
+    }
+    DemoRecord {}
+}
+
+pub fn demo_open(file: DemoFile, id: str, version: str) -> Viewer {
+    let r = find_record(file, id)
+    if r.id == "" { return Viewer {} }
+    let vid = if version == "" { r.live_version.clone() } else { version.clone() }
+    let src = r.src.clone()
+    let versions = Vec.new<Version>()
+    let i: u64 = 0
+    while i < r.versions.len() {
+        let v = r.versions.get_cloned(i) ?? DemoVersion {}
+        versions.push(Version { id: v.id.clone(), label: v.label.clone(), created_ms: iso_ms(v.created_at) })
+        i += 1
+    }
+    Viewer {
+        id: r.id.clone(),
+        title: r.title.clone(),
+        icon: r.icon.clone(),
+        owner: r.owner.clone(),
+        visibility: r.visibility.clone(),
+        live_version: r.live_version.clone(),
+        version_id: vid,
+        versions: versions,
+        src: src.clone(),
+        sandbox: SANDBOX,
+        raw: src,
+        viewer_url: "/app/v/${r.id}",
+        is_owner: true,
+        can_write: false,
+    }
+}

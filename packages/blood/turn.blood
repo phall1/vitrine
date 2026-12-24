@@ -280,7 +280,33 @@ fn mark_loading(move snap: Snap, effect: Effect) -> Snap {
     snap
 }
 
+fn demo_dispatch(move snap: Snap, effects: Vec<Effect>) -> Snap needs { Dom } {
+    let i: u64 = 0
+    let cur = snap
+    while i < effects.len() {
+        let effect = effects.get_cloned(i) ?? Effect {}
+        if effect.op == "copy" { Dom.copy(effect.a) }
+        if effect.op == "open" { Dom.open(effect.a) }
+        if effect.op == "list" {
+            let file = demo_load(cur.demo_raw)
+            cur = Snap { artifacts: demo_artifacts(file, effect.a), list_for: effect.a.clone(), list_status: "ready", error: "", ..cur }
+        }
+        if effect.op == "viewer" {
+            let file = demo_load(cur.demo_raw)
+            let viewer = demo_open(file, effect.a, effect.b)
+            if viewer.id == "" {
+                cur = Snap { viewer_status: "error", viewer_for: viewer_key(effect.a, effect.b), error: "Not in this browser.", ..cur }
+            } else {
+                cur = Snap { viewer: viewer, has_viewer: true, viewer_status: "ready", viewer_for: viewer_key(effect.a, effect.b), error: "", ..cur }
+            }
+        }
+        i += 1
+    }
+    cur
+}
+
 fn dispatch(move snap: Snap, effects: Vec<Effect>) -> Snap needs { Dom } {
+    if snap.mode == "demo" { return demo_dispatch(move snap, effects) }
     let i: u64 = 0
     let cur = snap
     while i < effects.len() {
