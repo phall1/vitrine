@@ -252,7 +252,7 @@ pub fn apply(snap: Snap, action: Action) -> Patch {
         return Patch { studio: Studio { visibility: action.arg.clone(), ..studio }, ..base }
     }
     if action.kind == "confirm-yes" { return Patch { confirm: "", ..base } }
-    base
+    autoselect(snap, Patch { palette_open: false, ..base })
 }
 
 fn one(op: str, a: str, b: str, c: str, d: str) -> Effect {
@@ -315,6 +315,16 @@ fn named_effects(snap: Snap, action: Action) -> Vec<Effect> {
     if action.kind == "copy" { return copy_effect(snap.viewer.viewer_url) }
     if action.kind == "raw" { return raw_effect(snap) }
     if action.kind == "guide" { return guide_effect(snap) }
+    if action.kind == "new" && can_write(snap) {
+        let out = Vec.new<Effect>()
+        push_effect(mut out, one("fill", "", "", "", ""))
+        return out
+    }
+    if action.kind == "reply" && action.arg == "studio-source" && num_ok(action.arg2) {
+        let out = Vec.new<Effect>()
+        push_effect(mut out, one("fill", snap.source.clone(), "", "", ""))
+        return out
+    }
     if action.kind == "sign-out" && can_sign_out(snap.via) {
         let out = Vec.new<Effect>()
         push_effect(mut out, one("logout", "", "", "", ""))
@@ -350,7 +360,12 @@ fn previous_version(v: Viewer) -> str {
     ""
 }
 
-fn load_effects(snap: Snap, patch: Patch) -> Vec<Effect> {
+fn num_ok(status: str) -> bool {
+    let n = std.num.parse_u64(status) catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }
+    n >= 200 && n < 400
+}
+
+fn load_effects(snap: Snap, action: Action, patch: Patch) -> Vec<Effect> {
     let out = Vec.new<Effect>()
     let route = parse_route(patch.path)
     if wants_list(snap, route) {
@@ -379,6 +394,10 @@ fn load_effects(snap: Snap, patch: Patch) -> Vec<Effect> {
             }
         }
     }
+    if route.name == "publish" && patch.studio_open && patch.studio.id != "" && action.kind == "edit" {
+        let key = viewer_key(patch.studio.id, patch.studio.base)
+        push_effect(mut out, one("studio-source", patch.studio.id, patch.studio.base, key, ""))
+    }
     out
 }
 
@@ -392,7 +411,7 @@ fn join_effects(move a: Vec<Effect>, b: Vec<Effect>) -> Vec<Effect> {
 }
 
 pub fn effects_for(snap: Snap, action: Action, patch: Patch) -> Vec<Effect> {
-    join_effects(move named_effects(snap, action), load_effects(snap, patch))
+    join_effects(move named_effects(snap, action), load_effects(snap, action, patch))
 }
 
 fn act(id: str, label: str, arg: str) -> Act { Act { id: id.clone(), label: label.clone(), arg: arg.clone() } }
@@ -502,7 +521,11 @@ fn versions_of(snap: Snap, route: Route) -> Vec<Ver> {
     let i: u64 = 0
     while i < snap.viewer.versions.len() {
         let v = snap.viewer.versions.get_cloned(i) ?? Version {}
-        let label = if v.label == "" { v.id.clone() } else { v.label.clone() }
+        let label = if v.label == "" {
+            if v.id.len() > 12 { v.id[0..12].clone() } else { v.id.clone() }
+        } else {
+            v.label.clone()
+        }
         out.push(Ver {
             id: v.id.clone(),
             label: label,
@@ -712,6 +735,12 @@ pub fn build_view(snap: Snap, action: Action, patch: Patch) -> View {
     let diff = diff_of(snap, patch)
     let title = page_title(route, plate)
     let privacy = privacy_of(snap, route, glass)
+    let rows = if split { rows_of(snap, patch) } else { Vec.new<Row>() }
+    let rail_empty = if !split || rows.len() != 0 || patch.search == "" {
+        ""
+    } else {
+        "No matches for “${patch.search.trim()}”."
+    }
     View {
         title: title,
         layout: layout,
@@ -723,8 +752,8 @@ pub fn build_view(snap: Snap, action: Action, patch: Patch) -> View {
         rail_show: split,
         rail_query: patch.search.clone(),
         rail_placeholder: "Search",
-        rows: if split { rows_of(snap, patch) } else { Vec.new<Row>() },
-        rail_empty: if split && rows_of(snap, patch).len() == 0 { "Nothing matches." } else { "" },
+        rows: rows,
+        rail_empty: rail_empty,
         primary_show: split && can_write(snap),
         primary: act("new", "New", ""),
         glass: glass,

@@ -189,6 +189,13 @@ fn take_who(move snap: Snap, status: u64, body: str) -> Snap {
 fn absorb_reply(move snap: Snap, action: Action) -> Snap {
     let status = num(action.arg2)
     if action.arg == "whoami" { return take_who(move snap, status, action.html_head) }
+    if action.arg == "studio-source" {
+        if status >= 400 {
+            let message = err_message(action.html_head)
+            return Snap { studio_loaded: "", toast: message.clone(), studio: Studio { error: "Couldn't load the page source.", ..copy_studio(snap.studio) }, ..snap }
+        }
+        return Snap { source: action.html_head.clone(), source_for: action.arg3.clone(), studio_loaded: action.arg3.clone(), ..snap }
+    }
     if status >= 400 {
         let message = err_message(action.html_head)
         if action.arg == "list" { return Snap { list_status: "error", list_for: action.arg3.clone(), error: message.clone(), toast: message, ..snap } }
@@ -277,6 +284,7 @@ fn mark_loading(move snap: Snap, effect: Effect) -> Snap {
     if effect.op == "whoami" { return Snap { session: "loading", ..snap } }
     if effect.op == "source" && effect.c == "previous" { return Snap { previous_for: "loading", ..snap } }
     if effect.op == "source" { return Snap { source_for: "loading", ..snap } }
+    if effect.op == "studio-source" { return Snap { studio_loaded: "loading", ..snap } }
     snap
 }
 
@@ -287,6 +295,7 @@ fn demo_dispatch(move snap: Snap, effects: Vec<Effect>) -> Snap needs { Dom } {
         let effect = effects.get_cloned(i) ?? Effect {}
         if effect.op == "copy" { Dom.copy(effect.a) }
         if effect.op == "open" { Dom.open(effect.a) }
+        if effect.op == "fill" { Dom.value("studio-html", effect.a) }
         if effect.op == "list" {
             let file = demo_load(cur.demo_raw)
             cur = Snap { artifacts: demo_artifacts(file, effect.a), list_for: effect.a.clone(), list_status: "ready", error: "", ..cur }
@@ -314,7 +323,8 @@ fn dispatch(move snap: Snap, effects: Vec<Effect>) -> Snap needs { Dom } {
         if effect.op == "copy" { Dom.copy(effect.a) }
         if effect.op == "open" { Dom.open(effect.a) }
         if effect.op == "logout" { Dom.logout() }
-        if effect.op == "list" || effect.op == "viewer" || effect.op == "whoami" || effect.op == "source" || effect.op == "publish" || effect.op == "save" || effect.op == "patch" || effect.op == "delete" || effect.op == "rollback" {
+        if effect.op == "fill" { Dom.value("studio-html", effect.a) }
+        if effect.op == "list" || effect.op == "viewer" || effect.op == "whoami" || effect.op == "source" || effect.op == "studio-source" || effect.op == "publish" || effect.op == "save" || effect.op == "patch" || effect.op == "delete" || effect.op == "rollback" {
             cur.req += 1
             let id = cur.req.to_u32()
             if effect.op == "delete" { Dom.fetch(id, "delete", effect.a, "DELETE", "/api/v1/artifacts/${effect.a}", "") }
@@ -322,7 +332,7 @@ fn dispatch(move snap: Snap, effects: Vec<Effect>) -> Snap needs { Dom } {
             if effect.op == "save" { Dom.fetch(id, "save", effect.a, "POST", "/api/v1/artifacts/${effect.a}/versions", write_body(effect)) }
             if effect.op == "patch" { Dom.fetch(id, "patch", effect.a, "PATCH", "/api/v1/artifacts/${effect.a}", write_body(effect)) }
             if effect.op == "rollback" { Dom.fetch(id, "rollback", effect.a, "POST", "/api/v1/artifacts/${effect.a}/rollback", write_body(effect)) }
-            if effect.op == "list" || effect.op == "viewer" || effect.op == "whoami" || effect.op == "source" { run_effect(effect, id) }
+            if effect.op == "list" || effect.op == "viewer" || effect.op == "whoami" || effect.op == "source" || effect.op == "studio-source" { run_effect(effect, id) }
             cur = mark_loading(move cur, effect)
         }
         i += 1
@@ -333,11 +343,11 @@ fn dispatch(move snap: Snap, effects: Vec<Effect>) -> Snap needs { Dom } {
 pub fn turn(snap_raw: str, event_raw: str) -> str needs { Dom } {
     let snap = if snap_raw == "" { snap_blank() } else { std.json.decode<Snap>(snap_raw) catch { std.json.Bad { .. } => snap_blank() } }
     let action = std.json.decode<Action>(event_raw) catch { std.json.Bad { .. } => Action { kind: "paint" } }
+    let old_path = snap.path.clone()
     let ready = absorb(move snap, action)
     if action.kind == "boot" && action.arg == "demo" && ready.demo_raw != "" {
         Dom.store_set("vitrine.demo.v1", ready.demo_raw)
     }
-    let old_path = ready.path.clone()
     let stepped = step(ready, action)
     let patched = overlay(move ready, stepped.patch)
     let source = patched.source.clone()

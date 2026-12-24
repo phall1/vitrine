@@ -1,5 +1,6 @@
 // Syscall table for the Blood app. No routes, no rendering policy, no API client.
 // Blood calls these. This file only moves bytes between the browser and the module.
+export {};
 
 const text = new TextDecoder();
 const bytes = new TextEncoder();
@@ -112,11 +113,24 @@ async function onFetch(id: number, op: string, key: string, method: string, url:
   turn({ kind: "reply", arg: op, arg2: String(status), arg3: key, html_head: textBody, html_len: textBody.length });
 }
 
+let draftFrame: HTMLIFrameElement | null = null;
+
 function clearFrame() {
   frame?.remove();
   frame = null;
+  draftFrame = null;
   frameKey = "";
   loads = 0;
+}
+
+function rnd(): string {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function sendDraft() {
+  if (!draftFrame) return;
+  const html = (el("studio-html") as HTMLTextAreaElement | null)?.value ?? "";
+  draftFrame.contentWindow?.postMessage({ demoFrame: 1, type: "html", html }, "*");
 }
 
 function mount(src: string, sandbox: string, title: string, nextVn: string, flags: number) {
@@ -133,7 +147,7 @@ function mount(src: string, sandbox: string, title: string, nextVn: string, flag
   node.setAttribute("referrerpolicy", "no-referrer");
   node.title = title || "piece";
   node.addEventListener("load", () => {
-    if (++loads > 1) vn = crypto.randomUUID();
+    if (++loads > 1) vn = rnd();
   });
   if (flags & 2) {
     wireDraft(node);
@@ -150,19 +164,16 @@ function mount(src: string, sandbox: string, title: string, nextVn: string, flag
 }
 
 function wireDraft(node: HTMLIFrameElement) {
-  const send = () => {
-    const html = (el("studio-html") as HTMLTextAreaElement | null)?.value ?? "";
-    node.contentWindow?.postMessage({ demoFrame: 1, type: "html", html }, "*");
-  };
+  draftFrame = node;
   const onMessage = (event: MessageEvent) => {
     if (event.source !== node.contentWindow) return;
     const data = event.data as { demoFrame?: number; type?: string } | null;
     if (!data || data.demoFrame !== 1 || data.type !== "ready") return;
-    send();
+    sendDraft();
   };
   window.addEventListener("message", onMessage);
+  node.addEventListener("load", () => { if (draftFrame === node) setTimeout(sendDraft, 30); });
   node.src = "/app/frame.html";
-  el("studio-html")?.addEventListener("input", send);
 }
 
 function wireBlob(node: HTMLIFrameElement, src: string) {
@@ -248,7 +259,17 @@ function imports() {
       else history.pushState({}, "", path);
     },
     vw_focus: (a: number, b: number) => focus(str(a, b)),
-    vw_value: (a: number, b: number, c: number, d: number) => setValue(str(a, b), str(c, d)),
+    vw_value: (a: number, b: number, c: number, d: number) => {
+      const id = str(a, b);
+      const value = str(c, d);
+      if (id === "studio-html") {
+        const node = el("studio-html") as HTMLTextAreaElement | null;
+        if (node && node.value !== value) node.value = value;
+        sendDraft();
+        return;
+      }
+      setValue(id, value);
+    },
     vw_clear: (a: number, b: number) => { const node = el(str(a, b)); if (node) node.replaceChildren(); },
     vw_node: (p: number, pl: number, t: number, tl: number, i: number, il: number, x: number, xl: number, h: number, hl: number, act: number, al: number, arg: number, arl: number) => {
       const parent = el(str(p, pl));
@@ -264,7 +285,68 @@ function imports() {
       const extra = str(arg, arl);
       if (action) node.dataset.act = action;
       if (extra) node.dataset.arg = extra;
-      if (tag === "button") node.type = "button";
+      if (tag === "button") (node as HTMLButtonElement).type = "button";
+      const place = parent.id;
+      if (place === "card-actions") node.className = parent.children.length === 0 ? "btn btn-primary" : "btn btn-ghost";
+      else if (place === "plate-actions") node.className = "btn btn-ghost btn-small";
+      else if (place === "vis-edit") node.className = "seg";
+      else if (place === "nav") node.className = "nav-link";
+      parent.append(node);
+    },
+    vw_row: (i: number, il: number, t: number, tl: number, m: number, ml: number, on: number) => {
+      const parent = el("rows");
+      if (!parent) return;
+      const id = str(i, il);
+      const node = document.createElement("button");
+      node.type = "button";
+      node.id = `row-${id}`;
+      node.className = on ? "row on" : "row";
+      node.dataset.act = "open";
+      node.dataset.arg = id;
+      const title = document.createElement("span");
+      title.className = "row-title";
+      title.textContent = str(t, tl);
+      const meta = document.createElement("span");
+      meta.className = "row-meta";
+      meta.textContent = str(m, ml);
+      node.append(title, meta);
+      parent.append(node);
+    },
+    vw_version: (i: number, il: number, l: number, ll: number, m: number, ml: number, live: number, on: number) => {
+      const parent = el("versions");
+      if (!parent) return;
+      const id = str(i, il);
+      const node = document.createElement("button");
+      node.type = "button";
+      node.id = `ver-${id}`;
+      node.className = `ver${on ? " on" : ""}${live ? " live" : ""}`;
+      node.dataset.act = "version";
+      node.dataset.arg = id;
+      const label = document.createElement("span");
+      label.className = "ver-label";
+      label.textContent = str(l, ll);
+      const meta = document.createElement("span");
+      meta.className = "ver-meta";
+      meta.textContent = live ? `live · ${str(m, ml)}` : str(m, ml);
+      node.append(label, meta);
+      parent.append(node);
+    },
+    vw_cmd: (i: number, il: number, l: number, ll: number, h: number, hl: number) => {
+      const parent = el("commands");
+      if (!parent) return;
+      const id = str(i, il);
+      const node = document.createElement("button");
+      node.type = "button";
+      node.id = `cmd-${id}`;
+      node.className = "cmd";
+      node.dataset.act = id;
+      const label = document.createElement("span");
+      label.className = "cmd-label";
+      label.textContent = str(l, ll);
+      const hint = document.createElement("span");
+      hint.className = "cmd-hint";
+      hint.textContent = str(h, hl);
+      node.append(label, hint);
       parent.append(node);
     },
     vw_mount: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, flags: number) => {
@@ -323,12 +405,25 @@ el("studio-submit")?.addEventListener("click", () => {
 el("search")?.addEventListener("input", () => turn({ kind: "search", arg: (el("search") as HTMLInputElement).value }));
 el("palette-q")?.addEventListener("input", () => turn({ kind: "palette", arg: "query", arg2: (el("palette-q") as HTMLInputElement).value }));
 
+el("plate-vis")?.addEventListener("change", () => {
+  turn({ kind: "visibility", arg: (el("plate-vis") as HTMLSelectElement).value });
+});
+
+el("studio-html")?.addEventListener("input", sendDraft);
+
+el("palette")?.addEventListener("mousedown", (event) => {
+  if (event.target === el("palette")) turn({ kind: "palette", arg: "close" });
+});
+el("confirm")?.addEventListener("mousedown", (event) => {
+  if (event.target === el("confirm")) turn({ kind: "confirm-no" });
+});
+
 window.addEventListener("keydown", (event) => {
   const typing = document.activeElement instanceof HTMLInputElement || document.activeElement instanceof HTMLTextAreaElement;
   const chord = (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k";
   if (typing && event.key !== "Escape" && !chord) return;
   const mods = [event.metaKey ? "meta" : "", event.ctrlKey ? "ctrl" : "", event.shiftKey ? "shift" : ""].filter(Boolean).join("+");
-  if (chord) event.preventDefault();
+  if (chord || (!typing && event.key === "/")) event.preventDefault();
   turn({ kind: "key", arg: event.key, arg2: mods });
 });
 

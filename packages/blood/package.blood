@@ -6,7 +6,7 @@ Package {
         symbols: [
             "vw_turn", "vw_bridge", "vw_attr",
             "vw_text", "vw_hidden", "vw_class", "vw_title", "vw_nav", "vw_focus", "vw_value",
-            "vw_clear", "vw_node", "vw_mount", "vw_unmount", "vw_bridge_cfg", "vw_fetch", "vw_open", "vw_copy",
+            "vw_clear", "vw_node", "vw_row", "vw_version", "vw_cmd", "vw_mount", "vw_unmount", "vw_bridge_cfg", "vw_fetch", "vw_open", "vw_copy",
             "vw_logout", "vw_store_get", "vw_store_set",
         ]
     }

@@ -12,6 +12,9 @@ extern service Dom {
     fn value(id: [u8], text: [u8]) = "vw_value"
     fn clear(id: [u8]) = "vw_clear"
     fn node(parent: [u8], tag: [u8], id: [u8], text: [u8], href: [u8], act: [u8], arg: [u8]) = "vw_node"
+    fn row(id: [u8], title: [u8], meta: [u8], on: u32) = "vw_row"
+    fn version(id: [u8], label: [u8], meta: [u8], live: u32, on: u32) = "vw_version"
+    fn cmd(id: [u8], label: [u8], hint: [u8]) = "vw_cmd"
     fn mount(src: [u8], sandbox: [u8], title: [u8], vn: [u8], flags: u32) = "vw_mount"
     fn bridge(artifact: [u8], viewer: [u8], vn: [u8]) = "vw_bridge_cfg"
     fn unmount() = "vw_unmount"
@@ -32,7 +35,7 @@ fn put(parent: str, tag: str, id: str, text: str, href: str, act: str, arg: str)
 }
 
 pub fn paint(view: View, source: str) needs { Dom } {
-    Dom.cls("body", view.layout)
+    Dom.cls("body", "layout-${view.layout}")
     Dom.title(view.title)
     say("who", view.principal)
     say("chip", view.mode_chip)
@@ -54,9 +57,7 @@ pub fn paint(view: View, source: str) needs { Dom } {
     let r: u64 = 0
     while r < view.rows.len() {
         let row = view.rows.get_cloned(r) ?? Row {}
-        let mark = if row.on { "on" } else { "" }
-        put("rows", "button", "row-${row.id}", "${row.title}  ${row.meta}", "", "open", row.id)
-        Dom.cls("row-${row.id}", mark)
+        Dom.row(row.id, row.title, row.meta, on(row.on))
         r += 1
     }
     say("rail-empty", view.rail_empty)
@@ -65,7 +66,8 @@ pub fn paint(view: View, source: str) needs { Dom } {
     hide("plate", !view.plate.show)
     say("kicker", view.plate.kicker)
     say("plate-title", view.plate.title)
-    hide("vis", !view.plate.owner)
+    hide("plate-vis", !view.plate.owner)
+    Dom.value("plate-vis", view.plate.visibility)
     Dom.clear("plate-actions")
     let a: u64 = 0
     while a < view.plate.actions.len() {
@@ -79,9 +81,7 @@ pub fn paint(view: View, source: str) needs { Dom } {
     let v: u64 = 0
     while v < view.versions.len() {
         let ver = view.versions.get_cloned(v) ?? Ver {}
-        let label = if ver.live { "live · ${ver.label}" } else { ver.label.clone() }
-        put("versions", "button", "ver-${ver.id}", "${label}  ${ver.meta}", "", "version", ver.id)
-        if ver.on { Dom.cls("ver-${ver.id}", "on") }
+        Dom.version(ver.id, ver.label, ver.meta, on(ver.live), on(ver.on))
         v += 1
     }
     say("privacy", view.privacy)
@@ -115,7 +115,7 @@ pub fn paint(view: View, source: str) needs { Dom } {
     let k: u64 = 0
     while k < view.commands.len() {
         let cmd = view.commands.get_cloned(k) ?? Cmd {}
-        put("commands", "button", "cmd-${cmd.id}", cmd.label, "", cmd.id, "")
+        Dom.cmd(cmd.id, cmd.label, cmd.hint)
         k += 1
     }
     hide("confirm", view.confirm == "")
@@ -177,6 +177,9 @@ pub fn run_effect(effect: Effect, req: u32) needs { Dom } {
     if effect.op == "source" {
         let op = if effect.c == "previous" { "source-prev" } else { "source" }
         Dom.fetch(req, op, effect.b, "GET", "/api/v1/artifacts/${effect.a}/files/index.html?version=${effect.b}", "")
+    }
+    if effect.op == "studio-source" {
+        Dom.fetch(req, "studio-source", effect.c, "GET", "/api/v1/artifacts/${effect.a}/files/index.html?version=${effect.b}", "")
     }
     if effect.op == "copy" { Dom.copy(effect.a) }
     if effect.op == "open" { Dom.open(effect.a) }

@@ -3,16 +3,17 @@
 <head>
 <meta charset="utf-8">
 <title>preview</title>
+<style>html,body{margin:0;height:100%;overflow:hidden}iframe{display:block;width:100%;height:100%;border:0}</style>
 </head>
 <body>
+<iframe id="page" title="page"></iframe>
 <script>
 (() => {
+  const page = document.getElementById("page");
   addEventListener("message", (event) => {
     const data = event.data;
     if (!data || data.demoFrame !== 1 || data.type !== "html" || typeof data.html !== "string") return;
-    document.open();
-    document.write(data.html);
-    document.close();
+    page.srcdoc = data.html;
   });
   parent.postMessage({ demoFrame: 1, type: "ready" }, "*");
 })();

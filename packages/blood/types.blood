@@ -91,6 +91,7 @@ pub struct Snap {
     viewer_status: str = "idle"
     session: str = ""
     demo_raw: str = ""
+    studio_loaded: str = ""
     req: u64 = 0
     source: str = ""
     source_for: str = ""
