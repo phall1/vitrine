@@ -1,6 +1,8 @@
 namespace vitrine_web
 
-// Storage-bridge rules. The shim posts whatever this returns and fetches only the URL it names.
+// Storage-bridge rules. The page's shim posts a request; Blood decides whether the viewer
+// answers it, which API call it becomes, and how the response is shaped. JavaScript only asks
+// the module and performs the fetch.
 @derive(std.Json)
 pub struct BridgePlan {
     reply: str = ""
@@ -9,32 +11,148 @@ pub struct BridgePlan {
     body: str = ""
 }
 
-fn refuse(code: str, message: str) -> BridgePlan {
-    BridgePlan { reply: "{\"ok\":false,\"code\":\"${code}\",\"error\":\"${message}\"}" }
+fn jq(s: str) -> str {
+    let out = "\""
+    let i: u64 = 0
+    while i < s.len() {
+        let b = s.byte(i)
+        if b == 10 { out.push("\\n"); i += 1; continue }
+        if b == 13 { out.push("\\r"); i += 1; continue }
+        if b == 9 { out.push("\\t"); i += 1; continue }
+        if b == 34 || b == 92 { out.push("\\") }
+        if b < 32 { i += 1; continue }
+        out.push(s[i..i + 1].clone())
+        i += 1
+    }
+    out.push("\"")
+    out
 }
 
-pub fn bridge_plan(op: str, key: str, scope: str, nonce: str, vn: str, artifact: str) -> BridgePlan {
-    if nonce != vn {
+fn parse_json(s: str) -> Option<std.json.Value> {
+    try { .Some(std.json.Value.parse(s)?) } catch { std.json.Bad { .. } => .None }
+}
+
+fn field(v: std.json.Value, key: str) -> Option<std.json.Value> {
+    try { let x = v.get(key)?; .Some(x) } catch { std.NotFound { .. } => .None }
+}
+
+fn text_or(v: std.json.Value, key: str, fallback: str) -> str {
+    if field(v, key) is .Some(x) {
+        if x.as_str() is .Some(s) { return s }
+    }
+    fallback.clone()
+}
+
+fn raw_or(v: std.json.Value, key: str, fallback: str) -> str {
+    if field(v, key) is .Some(x) { std.json.encode(x) } else { fallback.clone() }
+}
+
+fn refuse(code: str, message: str) -> BridgePlan {
+    BridgePlan { reply: "{\"ok\":false,\"code\":${jq(code)},\"error\":${jq(message)}}" }
+}
+
+fn hello_plan(v: Viewer) -> BridgePlan {
+    let id = if v.viewer_id == "" { "null".clone() } else { jq(v.viewer_id) }
+    let owner = if v.is_owner { "true" } else { "false" }
+    let can = if v.can_write { "true" } else { "false" }
+    BridgePlan { reply: "{\"ok\":true,\"result\":{\"id\":${id},\"isOwner\":${owner},\"canWrite\":${can}}}" }
+}
+
+fn error_code(raw: str) -> str {
+    if raw == "payload_too_large" { return "too_large" }
+    if raw == "invalid_request" { return "invalid" }
+    if raw == "read_only" || raw == "unauthorized" || raw == "forbidden" || raw == "not_found" || raw == "invalid" || raw == "too_large" || raw == "not_a_number" || raw == "timeout" {
+        return raw.clone()
+    }
+    "error"
+}
+
+pub fn bridge_plan(snap: Snap, vn: str, msg: str) -> BridgePlan {
+    if !snap.has_viewer || snap.viewer.id == "" {
+        return refuse("forbidden", "vitrine.storage is not available here")
+    }
+    let m = match parse_json(msg) {
+        .Some(v) => v,
+        .None => return refuse("invalid", "malformed bridge request"),
+    }
+    if text_or(m, "nonce", "") != vn {
         return refuse("forbidden", "vitrine.storage refused: this page was not loaded by the viewer")
     }
-    if op == "hello" { return BridgePlan { reply: "{\"ok\":true,\"result\":null}" } }
-    let use_scope = if scope == "" { "shared" } else { scope.clone() }
-    if use_scope != "shared" && use_scope != "user" { return refuse("invalid", "scope must be shared or user") }
-    if op != "list" && key == "" { return refuse("invalid", "key must be a non-empty string") }
+    let op = text_or(m, "op", "")
+    if op == "hello" { return hello_plan(snap.viewer) }
+    let scope = text_or(m, "scope", "shared")
+    if scope != "shared" && scope != "user" {
+        return refuse("invalid", "scope must be \"shared\" or \"user\"")
+    }
+    let key = text_or(m, "key", "")
+    if op != "list" && key == "" {
+        return refuse("invalid", "key must be a non-empty string")
+    }
+    let artifact = snap.viewer.id
     let base = "/api/v1/artifacts/${artifact}/kv"
-    if op == "get" { return BridgePlan { url: "${base}/${key}?scope=${use_scope}&optional=1", method: "GET" } }
-    if op == "list" { return BridgePlan { url: "${base}?scope=${use_scope}&prefix=", method: "GET" } }
-    if op == "delete" { return BridgePlan { url: "${base}/${key}?scope=${use_scope}", method: "DELETE" } }
-    if op == "set" || op == "incr" { return BridgePlan { url: "${base}/${key}?scope=${use_scope}", method: if op == "set" { "PUT" } else { "POST" } } }
-    refuse("invalid", "unknown op")
+    if op == "get" {
+        return BridgePlan { url: "${base}/${pct_encode(key)}?scope=${scope}&optional=1", method: "GET" }
+    }
+    if op == "list" {
+        return BridgePlan { url: "${base}?scope=${scope}&prefix=${pct_encode(text_or(m, "prefix", ""))}", method: "GET" }
+    }
+    if op == "delete" {
+        return BridgePlan { url: "${base}/${pct_encode(key)}?scope=${scope}", method: "DELETE" }
+    }
+    if op == "set" {
+        return BridgePlan { url: "${base}/${pct_encode(key)}?scope=${scope}", method: "PUT", body: "{\"value\":${raw_or(m, "value", "null")}}" }
+    }
+    if op == "incr" {
+        return BridgePlan { url: "${base}/${pct_encode(key)}?scope=${scope}", method: "POST", body: "{\"op\":\"incr\",\"delta\":${raw_or(m, "delta", "1")}}" }
+    }
+    refuse("invalid", "unknown op ${op}")
 }
 
-pub fn bridge_reply(status: u64, body: str, op: str) -> str {
+pub fn bridge_done(op: str, status: u64, body: str) -> str {
     if status < 200 || status >= 300 {
-        return "{\"ok\":false,\"code\":\"error\",\"error\":\"request failed\"}"
+        if status == 0 { return "{\"ok\":false,\"code\":\"error\",\"error\":\"request failed\"}" }
+        let doc = match parse_json(body) {
+            .Some(v) => v,
+            .None => std.json.Value.Null,
+        }
+        let raw = text_or(doc, "error", "")
+        let code = error_code(raw)
+        let message = text_or(doc, "message", if raw == "" { "Request failed" } else { raw.clone() })
+        return "{\"ok\":false,\"code\":${jq(code)},\"error\":${jq(message)}}"
     }
-    if op == "get" || op == "list" || op == "delete" || op == "incr" || op == "set" {
-        return "{\"ok\":true,\"raw\":${body}}"
+    let doc = match parse_json(body) {
+        .Some(v) => v,
+        .None => std.json.Value.Null,
     }
-    "{\"ok\":true,\"result\":true}"
+    if op == "get" || op == "incr" {
+        let val = match field(doc, "value") {
+            .Some(v) => v,
+            .None => std.json.Value.Null,
+        }
+        return "{\"ok\":true,\"result\":${std.json.encode(val)}}"
+    }
+    if op == "set" { return "{\"ok\":true,\"result\":true}" }
+    if op == "delete" {
+        let val = match field(doc, "deleted") {
+            .Some(v) => v,
+            .None => std.json.Value.Bool { value: false },
+        }
+        return "{\"ok\":true,\"result\":${std.json.encode(val)}}"
+    }
+    if op == "list" {
+        let out = "{\"ok\":true,\"result\":["
+        if field(doc, "keys") is .Some(keys) {
+            if keys is .List { items } {
+                let i: u64 = 0
+                while i < items.len() {
+                    if i > 0 { out.push(",") }
+                    out.push(jq(text_or(items.get(i), "key", "")))
+                    i += 1
+                }
+            }
+        }
+        out.push("]}")
+        return out
+    }
+    "{\"ok\":false,\"code\":\"invalid\",\"error\":\"unknown op\"}"
 }

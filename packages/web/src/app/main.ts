@@ -14,8 +14,6 @@ let snap = "";
 let frame: HTMLIFrameElement | null = null;
 let frameKey = "";
 let vn = "";
-let artifactId = "";
-let viewerInfo: { id: string | null; isOwner: boolean; canWrite: boolean } = { id: null, isOwner: false, canWrite: false };
 let loads = 0;
 let booted = false;
 
@@ -57,33 +55,43 @@ function turn(event: Record<string, unknown>) {
   return run;
 }
 
-function turnNow(event: Record<string, unknown>) {
-  const payload = JSON.stringify({ now_ms: Date.now(), ...event });
-  const exp = wasm as {
-    vw_turn: (a: number, b: number, c: number, d: number, e: number, f: number) => number;
+function callWasmString(name: string, parts: (string | number)[]): string {
+  const exp = wasm as unknown as Record<string, (...args: number[]) => number> & {
     blood_alloc: (n: number, align: number) => number;
     blood_free: (p: number, n: number) => void;
-    memory: WebAssembly.Memory;
   };
-  const snapBytes = bytes.encode(snap);
-  const eventBytes = bytes.encode(payload);
-  const sp = exp.blood_alloc(snapBytes.length || 1, 8) >>> 0;
-  const ep = exp.blood_alloc(eventBytes.length || 1, 8) >>> 0;
-  new Uint8Array(exp.memory.buffer, sp, snapBytes.length).set(snapBytes);
-  new Uint8Array(exp.memory.buffer, ep, eventBytes.length).set(eventBytes);
-  let cap = Math.max(65536, snapBytes.length * 2 + 4096);
-  let out = exp.blood_alloc(cap, 8) >>> 0;
-  let n = exp.vw_turn(sp, snapBytes.length, ep, eventBytes.length, out, cap) >>> 0;
-  if (n > cap) {
-    exp.blood_free(out, cap);
-    cap = n;
-    out = exp.blood_alloc(cap, 8) >>> 0;
-    n = exp.vw_turn(sp, snapBytes.length, ep, eventBytes.length, out, cap) >>> 0;
+  const owned: [number, number][] = [];
+  const args: number[] = [];
+  for (const part of parts) {
+    if (typeof part === "number") {
+      args.push(part | 0);
+      continue;
+    }
+    const encoded = bytes.encode(part);
+    const size = Math.max(encoded.length, 1);
+    const ptr = exp.blood_alloc(size, 8) >>> 0;
+    new Uint8Array(memory.buffer, ptr, encoded.length).set(encoded);
+    owned.push([ptr, size]);
+    args.push(ptr, encoded.length);
   }
-  if (n > 0 && n <= cap) snap = text.decode(new Uint8Array(exp.memory.buffer, out, n));
-  exp.blood_free(sp, snapBytes.length || 1);
-  exp.blood_free(ep, eventBytes.length || 1);
+  let cap = 65536;
+  let out = exp.blood_alloc(cap, 8) >>> 0;
+  let wrote = exp[name]!(...args, out, cap) >>> 0;
+  if (wrote > cap) {
+    exp.blood_free(out, cap);
+    cap = wrote;
+    out = exp.blood_alloc(cap, 8) >>> 0;
+    wrote = exp[name]!(...args, out, cap) >>> 0;
+  }
+  const result = wrote > 0 && wrote <= cap ? text.decode(new Uint8Array(memory.buffer, out, wrote)) : "";
   exp.blood_free(out, cap);
+  for (const [ptr, size] of owned) exp.blood_free(ptr, size);
+  return result;
+}
+
+function turnNow(event: Record<string, unknown>) {
+  const next = callWasmString("vw_turn", [snap, JSON.stringify({ now_ms: Date.now(), ...event })]);
+  if (next) snap = next;
 }
 
 function jsonEscape(value: string) {
@@ -156,8 +164,6 @@ function mount(src: string, sandbox: string, title: string, nextVn: string, flag
   } else if (src) {
     const join = src.includes("?") ? "&" : "?";
     node.src = nextVn ? `${src}${src.endsWith("/") ? "" : ""}${join}vn=${encodeURIComponent(nextVn)}` : src;
-    const m = /\/a\/([^/]+)\//.exec(src);
-    artifactId = m?.[1] ?? "";
   }
   glass.append(node);
   frame = node;
@@ -190,55 +196,43 @@ function wireBlob(node: HTMLIFrameElement, src: string) {
   node.src = "/app/frame.html";
 }
 
-const CODES: Record<string, string> = {
-  read_only: "read_only",
-  unauthorized: "unauthorized",
-  forbidden: "forbidden",
-  not_found: "not_found",
-  payload_too_large: "too_large",
-  invalid_request: "invalid",
-  not_a_number: "not_a_number",
-};
-
-async function bridgeOp(data: Record<string, unknown>) {
-  if (data.op === "hello") return viewerInfo;
-  const scope = data.scope == null ? "shared" : data.scope;
-  if (scope !== "shared" && scope !== "user") throw Object.assign(new Error('scope must be "shared" or "user"'), { code: "invalid" });
-  const key = data.key;
-  if (data.op !== "list" && (typeof key !== "string" || !key)) throw Object.assign(new Error("key must be a non-empty string"), { code: "invalid" });
-  const base = `/api/v1/artifacts/${encodeURIComponent(artifactId)}/kv`;
-  const u = `${base}/${encodeURIComponent(String(key))}?scope=${scope}`;
-  let res: Response;
-  if (data.op === "get") res = await fetch(`${u}&optional=1`);
-  else if (data.op === "set") res = await fetch(u, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ value: data.value ?? null }) });
-  else if (data.op === "incr") res = await fetch(u, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ op: "incr", delta: data.delta }) });
-  else if (data.op === "delete") res = await fetch(u, { method: "DELETE" });
-  else if (data.op === "list") res = await fetch(`${base}?scope=${scope}&prefix=${encodeURIComponent(String(data.prefix || ""))}`);
-  else throw Object.assign(new Error("unknown op " + data.op), { code: "invalid" });
-  const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-  if (!res.ok) throw Object.assign(new Error(String(body.message || "HTTP " + res.status)), { code: CODES[String(body.error)] || "error" });
-  if (data.op === "get") return body.value;
-  if (data.op === "list") return (body.keys as { key: string }[]).map((k) => k.key);
-  if (data.op === "delete") return body.deleted;
-  if (data.op === "incr") return body.value;
-  return true;
+interface BridgePlan {
+  reply?: string;
+  url?: string;
+  method?: string;
+  body?: string;
 }
+
+const BRIDGE_FAILED = { ok: false, code: "error", error: "request failed" };
 
 window.addEventListener("message", async (event) => {
   if (!frame || event.source !== frame.contentWindow) return;
   const data = event.data as Record<string, unknown> | null;
   if (!data || data.vitrine !== 1 || typeof data.op !== "string") return;
-  const refused = { ok: false, code: "forbidden", error: "vitrine.storage refused: this page was not loaded by the viewer (navigated inside the frame?)" };
-  let reply: Record<string, unknown> = refused;
-  if (data.nonce === vn) {
-    try {
-      reply = { ok: true, result: await bridgeOp(data) };
-    } catch (err) {
-      const e = err as { code?: string; message?: string };
-      reply = { ok: false, code: e.code || "error", error: String(e.message || e) };
+  let reply: Record<string, unknown> = BRIDGE_FAILED;
+  try {
+    const plan = JSON.parse(callWasmString("vw_bridge", [snap, vn, JSON.stringify(data)])) as BridgePlan;
+    if (plan.reply) {
+      reply = JSON.parse(plan.reply) as Record<string, unknown>;
+    } else if (plan.url) {
+      let status = 0;
+      let body = "";
+      try {
+        const res = await fetch(plan.url, {
+          method: plan.method || "GET",
+          headers: plan.body ? { "content-type": "application/json" } : undefined,
+          body: plan.body || undefined,
+        });
+        status = res.status;
+        body = await res.text();
+      } catch {
+        status = 0;
+      }
+      reply = JSON.parse(callWasmString("vw_bridge_done", [String(data.op), status, body])) as Record<string, unknown>;
     }
+  } catch {
+    reply = BRIDGE_FAILED;
   }
-  if (data.nonce !== vn) reply = refused;
   frame.contentWindow?.postMessage({ vitrine: 1, id: data.id, ...reply }, "*");
 });
 
@@ -353,18 +347,13 @@ function imports() {
       mount(str(a, b), str(c, d), str(e, f), str(g, h), flags);
     },
     vw_unmount: () => clearFrame(),
-    vw_bridge_cfg: (a: number, b: number, c: number, d: number, e: number, f: number) => {
-      artifactId = str(a, b);
-      vn = str(e, f);
-      try { viewerInfo = JSON.parse(str(c, d)); } catch { viewerInfo = { id: null, isOwner: false, canWrite: false }; }
-    },
+
     vw_fetch: (id: number, op: number, ol: number, key: number, kl: number, method: number, ml: number, url: number, ul: number, body: number, bl: number) => {
       void onFetch(id, str(op, ol), str(key, kl), str(method, ml), str(url, ul), str(body, bl));
     },
     vw_open: (a: number, b: number) => window.open(str(a, b), "_blank", "noopener"),
     vw_copy: (a: number, b: number) => void navigator.clipboard?.writeText(str(a, b)),
     vw_logout: () => (el("logout-form") as HTMLFormElement | null)?.submit(),
-    vw_store_get: () => 0,
     vw_store_set: (a: number, b: number, c: number, d: number) => {
       try { localStorage.setItem(str(a, b), str(c, d)); } catch { /* private mode */ }
     },
@@ -431,7 +420,9 @@ window.addEventListener("popstate", () => turn({ kind: "pop", path: location.pat
 
 async function boot() {
   const url = new URL("/app/app.wasm", location.href);
-  const { instance } = await WebAssembly.instantiateStreaming(fetch(url), { env: imports() });
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`Blood module did not load (HTTP ${res.status})`);
+  const { instance } = await WebAssembly.instantiate(await res.arrayBuffer(), { env: imports() });
   wasm = instance.exports;
   memory = wasm.memory as WebAssembly.Memory;
   (wasm.__wasm_call_ctors as () => void)();
@@ -453,8 +444,11 @@ async function boot() {
 }
 
 boot().catch((err) => {
+  const message = err instanceof Error ? err.message : String(err);
   setText("card-title", "vitrine could not start");
-  setText("card-body", err instanceof Error ? err.message : String(err));
+  setText("card-body", message);
+  document.body.className = "layout-card";
+  setHidden("boot", 1);
   setHidden("card", 0);
 });
 

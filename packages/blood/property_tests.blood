@@ -1,0 +1,110 @@
+namespace vitrine_web
+
+fn has_effect(effects: Vec<Effect>, op: str) -> bool {
+    let i: u64 = 0
+    while i < effects.len() {
+        if (effects.get_cloned(i) ?? Effect {}).op == op { return true }
+        i += 1
+    }
+    false
+}
+
+fn prop_piece(id: str, title: str) -> Artifact {
+    Artifact { id: id.clone(), title: title.clone(), icon: "page", owner: "ada@x", visibility: "private", live_version: "v1", preview: "/a/${id}/live/index.html", viewer: "/app/v/${id}" }
+}
+
+fn prop_snap(signed: bool, writable: bool, owner: bool) -> Snap {
+    let versions = Vec.new<Version>()
+    versions.push(Version { id: "v1", label: "one", created_ms: 1 })
+    let viewer = Viewer {
+        id: "a",
+        title: "Tide",
+        icon: "page",
+        owner: "ada@x",
+        visibility: "public",
+        live_version: "v1",
+        version_id: "v1",
+        versions: versions,
+        viewer_url: "/app/v/a",
+        is_owner: owner,
+        can_write: writable,
+        viewer_id: if signed { "ada@x".clone() } else { "".clone() },
+    }
+    let arts = Vec.new<Artifact>()
+    arts.push(prop_piece("a", "Tide Chart"))
+    arts.push(prop_piece("b", "Field Notes"))
+    Snap {
+        signed_in: signed,
+        writable: writable,
+        principal: if signed { "ada@x".clone() } else { "".clone() },
+        via: if signed { "cookie".clone() } else { "".clone() },
+        path: "/app/v/a",
+        has_viewer: true,
+        viewer: viewer,
+        viewer_for: viewer_key("a", ""),
+        viewer_status: "ready",
+        artifacts: arts,
+        selected: "a",
+        ..snap_blank()
+    }
+}
+
+fn action_names() -> Vec<str> {
+    let out = Vec.new<str>()
+    out.push("paint")
+    out.push("copy")
+    out.push("source")
+    out.push("changes")
+    out.push("edit")
+    out.push("delete")
+    out.push("rollback")
+    out.push("confirm-yes")
+    out.push("confirm-no")
+    out.push("vis-private")
+    out.push("vis-unlisted")
+    out.push("vis-public")
+    out.push("save")
+    out.push("palette")
+    out.push("key")
+    out.push("search")
+    out
+}
+
+test "authority holds for every generated snapshot and action" (seed: u64) {
+    verify.property(seed: seed, trials: 120) { mut t =>
+        let signed = t.bool()
+        let writable = t.bool()
+        let owner = t.bool()
+        let snap = prop_snap(signed, writable, owner)
+        let editable = signed && writable && owner
+        let names = action_names()
+        let kind = names.get_cloned(t.pick(names.len())) ?? "paint"
+        let arg = if kind == "search" { "tide${t.pick(100)}".clone() } else if kind == "save" { "<h1>hi</h1>" } else { "" }
+        let html_len = if kind == "save" { t.pick(3) } else { 0u64 }
+        let action = Action { kind: kind.clone(), arg: arg, arg2: if t.bool() { "public".clone() } else { "private".clone() }, arg3: "", html_len: html_len, html_head: "" }
+        let s = step(snap, action)
+        let effects = s.effects
+        let write_ops = has_effect(effects, "delete") || has_effect(effects, "rollback") || has_effect(effects, "save") || has_effect(effects, "patch")
+        if has_effect(effects, "publish") {
+            assert kind == "save" && html_len > 0 && signed && writable
+        }
+        if !editable {
+            assert !has_effect(effects, "delete") && !has_effect(effects, "rollback") && !has_effect(effects, "save")
+            assert !(has_effect(effects, "patch") && (kind == "vis-private" || kind == "vis-unlisted" || kind == "vis-public" || kind == "visibility"))
+        }
+        if kind == "save" && html_len == 0 {
+            assert !write_ops
+            assert s.patch.studio.error != ""
+        }
+        if has_effect(effects, "delete") || has_effect(effects, "rollback") {
+            assert s.view.confirm == "" && editable
+        }
+        let r: u64 = 0
+        while r < s.view.rows.len() {
+            let row = s.view.rows.get_cloned(r) ?? Row {}
+            assert matches_query(snap.search, row.title, row.id)
+            r += 1
+        }
+        true
+    }
+}

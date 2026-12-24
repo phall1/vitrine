@@ -1,0 +1,219 @@
+namespace vitrine_web
+
+@derive(Eq, Hash, Copy)
+struct PermState {
+    signed: bool = false
+    writable: bool = false
+    owner: bool = false
+    visibility: u8 = 0
+    confirm: u8 = 0
+    palette_open: bool = false
+    studio_open: bool = false
+    bad: bool = false
+}
+
+@derive(Eq, Hash, Copy)
+enum PermAct {
+    Edit
+    Delete
+    Rollback
+    ConfirmYes
+    ConfirmNo
+    MakePrivate
+    MakeUnlisted
+    MakePublic
+    NewPage
+    Palette
+}
+
+struct PermModel {}
+
+fn perm_vis_name(v: u8) -> str {
+    if v == 1 { "unlisted".clone() } else if v == 2 { "public".clone() } else { "private".clone() }
+}
+
+fn perm_vis_code(v: str) -> u8 {
+    if v == "unlisted" { 1u8 } else if v == "public" { 2u8 } else { 0u8 }
+}
+
+fn perm_confirm_name(v: u8) -> str {
+    if v == 1 { "delete".clone() } else if v == 2 { "rollback".clone() } else { "".clone() }
+}
+
+fn perm_confirm_code(v: str) -> u8 {
+    if v == "delete" { 1u8 } else if v == "rollback" { 2u8 } else { 0u8 }
+}
+
+fn perm_action(a: PermAct) -> Action {
+    match a {
+        .Edit => Action { kind: "edit" }
+        .Delete => Action { kind: "delete" }
+        .Rollback => Action { kind: "rollback" }
+        .ConfirmYes => Action { kind: "confirm-yes" }
+        .ConfirmNo => Action { kind: "confirm-no" }
+        .MakePrivate => Action { kind: "vis-private" }
+        .MakeUnlisted => Action { kind: "vis-unlisted" }
+        .MakePublic => Action { kind: "vis-public" }
+        .NewPage => Action { kind: "new" }
+        .Palette => Action { kind: "palette" }
+    }
+}
+
+fn perm_snap(s: PermState) -> Snap {
+    let versions = Vec.new<Version>()
+    versions.push(Version { id: "v1", label: "live", created_ms: 2 })
+    versions.push(Version { id: "v0", label: "older", created_ms: 1 })
+    let viewer = Viewer {
+        id: "a",
+        title: "Tide Chart",
+        icon: "page",
+        owner: "ada@x",
+        visibility: perm_vis_name(s.visibility),
+        live_version: "v1",
+        version_id: "v0",
+        versions: versions,
+        viewer_url: "/app/v/a",
+        is_owner: s.owner,
+        can_write: s.writable && s.signed,
+        viewer_id: if s.signed { "ada@x".clone() } else { "".clone() },
+    }
+    Snap {
+        signed_in: s.signed,
+        writable: s.writable,
+        principal: if s.signed { "ada@x".clone() } else { "".clone() },
+        via: if s.signed { "cookie".clone() } else { "".clone() },
+        mode: "live",
+        session: "ready",
+        path: if s.studio_open { "/app/publish".clone() } else { "/app/v/a".clone() },
+        has_viewer: true,
+        viewer: viewer,
+        viewer_for: viewer_key("a", ""),
+        viewer_status: "ready",
+        confirm: perm_confirm_name(s.confirm),
+        palette_open: s.palette_open,
+        studio_open: s.studio_open,
+        ..snap_blank()
+    }
+}
+
+fn perm_has_effect(effects: Vec<Effect>, op: str) -> bool {
+    let i: u64 = 0
+    while i < effects.len() {
+        if (effects.get_cloned(i) ?? Effect {}).op == op { return true }
+        i += 1
+    }
+    false
+}
+
+fn perm_has_cmd(cmds: Vec<Cmd>, id: str) -> bool {
+    let i: u64 = 0
+    while i < cmds.len() {
+        if (cmds.get_cloned(i) ?? Cmd {}).id == id { return true }
+        i += 1
+    }
+    false
+}
+
+fn perm_next_visibility(effects: Vec<Effect>, old: u8) -> u8 {
+    let i: u64 = 0
+    let out = old
+    while i < effects.len() {
+        let e = effects.get_cloned(i) ?? Effect {}
+        if e.op == "patch" && (e.b == "private" || e.b == "unlisted" || e.b == "public") {
+            return perm_vis_code(e.b.clone())
+        }
+        i += 1
+    }
+    out
+}
+
+impl verify.Model<PermState, PermAct> for PermModel {
+    fn init(_m: Self, mut out: Vec<PermState>) {
+        let si: u64 = 0
+        while si < 8 {
+            out.push(PermState {
+                signed: (si & 1) != 0,
+                writable: (si & 2) != 0,
+                owner: (si & 4) != 0,
+                visibility: 1,
+            })
+            si += 1
+        }
+    }
+
+    fn actions(_m: Self, _s: PermState, mut out: Vec<PermAct>) {
+        out.push(PermAct.Edit)
+        out.push(PermAct.Delete)
+        out.push(PermAct.Rollback)
+        out.push(PermAct.ConfirmYes)
+        out.push(PermAct.ConfirmNo)
+        out.push(PermAct.MakePrivate)
+        out.push(PermAct.MakeUnlisted)
+        out.push(PermAct.MakePublic)
+        out.push(PermAct.NewPage)
+        out.push(PermAct.Palette)
+    }
+
+    fn step(_m: Self, s: PermState, a: PermAct) -> Option<PermState> {
+        let snap = perm_snap(s)
+        let can_edit = s.signed && s.writable && s.owner
+        let action = perm_action(a)
+        let result = step(snap, action)
+        let effects = result.effects
+        let view = result.view
+        let patch = result.patch
+        let bad = s.bad
+        if !can_edit {
+            if perm_has_effect(effects, "delete") || perm_has_effect(effects, "rollback") || perm_has_effect(effects, "publish") || perm_has_effect(effects, "save") || perm_has_effect(effects, "patch") {
+                bad = true
+            }
+            if perm_has_cmd(view.commands, "delete") || perm_has_cmd(view.commands, "rollback") || perm_has_cmd(view.commands, "edit") {
+                bad = true
+            }
+        }
+        if perm_has_effect(effects, "delete") && (s.confirm != 1 || !can_edit) { bad = true }
+        if perm_has_effect(effects, "rollback") && (s.confirm != 2 || !can_edit) { bad = true }
+        let visibility = perm_next_visibility(effects, s.visibility)
+        if patch.confirm != "" && !can_edit { bad = true }
+        .Some(PermState {
+            signed: s.signed,
+            writable: s.writable,
+            owner: s.owner,
+            visibility: visibility,
+            confirm: perm_confirm_code(patch.confirm.clone()),
+            palette_open: patch.palette_open,
+            studio_open: patch.studio_open,
+            bad: bad,
+        })
+    }
+
+    fn check(_m: Self, s: PermState, mut broken: Vec<verify.FailureId>) {
+        if s.bad {
+            broken.push(verify.FailureId.invariant("writes", verify.FailureKind.Custom("non-editor write or command")))
+        }
+    }
+}
+
+impl verify.Named<PermAct> for PermModel {
+    fn action_name(_m: Self, a: PermAct) -> str {
+        match a {
+            .Edit => "edit".clone()
+            .Delete => "delete".clone()
+            .Rollback => "rollback".clone()
+            .ConfirmYes => "confirm-yes".clone()
+            .ConfirmNo => "confirm-no".clone()
+            .MakePrivate => "vis-private".clone()
+            .MakeUnlisted => "vis-unlisted".clone()
+            .MakePublic => "vis-public".clone()
+            .NewPage => "new".clone()
+            .Palette => "palette".clone()
+        }
+    }
+}
+
+test "the permission model proves no write escapes a non-editor" {
+    let spec = verify.spec<PermModel, PermState, PermAct>(PermModel {})
+    let explored = spec.try_explore(.{ name: "vitrine_permissions" })
+    assert explored.verdict is verify.Proof.Proved { .. }
+    assert explored.space.states_len() > 8
+}

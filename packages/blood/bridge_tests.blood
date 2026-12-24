@@ -1,0 +1,99 @@
+namespace vitrine_web
+
+fn viewer_snap() -> Snap {
+    Snap {
+        has_viewer: true,
+        viewer: Viewer { id: "art", vn: "vn0", viewer_id: "bob", is_owner: false, can_write: true },
+        ..snap_blank()
+    }
+}
+
+fn bridge(msg: str) -> BridgePlan {
+    bridge_plan(viewer_snap(), "vn0", msg)
+}
+
+test "a bridge call with a stale or empty nonce is refused" {
+    let stale = bridge("{\"vitrine\":1,\"nonce\":\"old\",\"id\":\"1\",\"op\":\"get\",\"key\":\"secret\"}")
+    assert stale.url == ""
+    assert stale.reply.contains("\"code\":\"forbidden\"")
+    let empty = bridge("{\"vitrine\":1,\"nonce\":\"\",\"id\":\"1\",\"op\":\"hello\"}")
+    assert empty.reply.contains("\"code\":\"forbidden\"")
+}
+
+test "hello reports the current viewer from the snapshot" {
+    let hello = bridge("{\"vitrine\":1,\"nonce\":\"vn0\",\"id\":\"1\",\"op\":\"hello\"}")
+    assert hello.url == ""
+    assert hello.reply.contains("\"id\":\"bob\"")
+    assert hello.reply.contains("\"isOwner\":false")
+    assert hello.reply.contains("\"canWrite\":true")
+}
+
+test "scope, key and op are checked before any URL is planned" {
+    let scope = bridge("{\"vitrine\":1,\"nonce\":\"vn0\",\"op\":\"get\",\"key\":\"k\",\"scope\":\"other\"}")
+    assert scope.url == "" && scope.reply.contains("\"code\":\"invalid\"")
+    let key = bridge("{\"vitrine\":1,\"nonce\":\"vn0\",\"op\":\"get\",\"key\":\"\"}")
+    assert key.url == "" && key.reply.contains("key must be a non-empty string")
+    let op = bridge("{\"vitrine\":1,\"nonce\":\"vn0\",\"op\":\"eval\",\"key\":\"k\"}")
+    assert op.url == "" && op.reply.contains("unknown op eval")
+}
+
+test "storage operations become encoded API calls" {
+    let got = bridge("{\"vitrine\":1,\"nonce\":\"vn0\",\"op\":\"get\",\"key\":\"a b\",\"scope\":\"user\"}")
+    assert got.method == "GET"
+    assert got.url == "/api/v1/artifacts/art/kv/a%20b?scope=user&optional=1"
+    let listed = bridge("{\"vitrine\":1,\"nonce\":\"vn0\",\"op\":\"list\",\"prefix\":\"k/\"}")
+    assert listed.url == "/api/v1/artifacts/art/kv?scope=shared&prefix=k%2F"
+    let put = bridge("{\"vitrine\":1,\"nonce\":\"vn0\",\"op\":\"set\",\"key\":\"pick\",\"value\":\"red\",\"scope\":\"user\"}")
+    assert put.method == "PUT"
+    assert put.body == "{\"value\":\"red\"}"
+    let inc = bridge("{\"vitrine\":1,\"nonce\":\"vn0\",\"op\":\"incr\",\"key\":\"votes\",\"delta\":4}")
+    assert inc.method == "POST"
+    assert inc.body == "{\"op\":\"incr\",\"delta\":4}"
+    let dflt = bridge("{\"vitrine\":1,\"nonce\":\"vn0\",\"op\":\"incr\",\"key\":\"votes\"}")
+    assert dflt.body == "{\"op\":\"incr\",\"delta\":1}"
+    let del = bridge("{\"vitrine\":1,\"nonce\":\"vn0\",\"op\":\"delete\",\"key\":\"votes\"}")
+    assert del.method == "DELETE"
+}
+
+test "successful replies are shaped for the page shim" {
+    let got = bridge_done("get", 200, "{\"key\":\"k\",\"value\":{\"n\":2}}")
+    assert got == "{\"ok\":true,\"result\":{\"n\":2}}"
+    let missing = bridge_done("get", 200, "{\"key\":\"k\",\"value\":null}")
+    assert missing == "{\"ok\":true,\"result\":null}"
+    let inc = bridge_done("incr", 200, "{\"key\":\"v\",\"value\":5}")
+    assert inc == "{\"ok\":true,\"result\":5}"
+    let put = bridge_done("set", 200, "{\"key\":\"k\",\"value\":\"red\"}")
+    assert put == "{\"ok\":true,\"result\":true}"
+    let del = bridge_done("delete", 200, "{\"deleted\":true}")
+    assert del == "{\"ok\":true,\"result\":true}"
+    let listed = bridge_done("list", 200, "{\"keys\":[{\"key\":\"a\"},{\"key\":\"b\"}]}")
+    assert listed == "{\"ok\":true,\"result\":[\"a\",\"b\"]}"
+}
+
+test "server errors keep their codes for the page shim" {
+    let too_big = bridge_done("set", 413, "{\"error\":\"payload_too_large\",\"message\":\"too big\"}")
+    assert too_big.contains("\"code\":\"too_large\"") && too_big.contains("\"error\":\"too big\"")
+    let invalid = bridge_done("get", 400, "{\"error\":\"invalid_request\",\"message\":\"bad key\"}")
+    assert invalid.contains("\"code\":\"invalid\"")
+    let not_num = bridge_done("incr", 409, "{\"error\":\"not_a_number\",\"message\":\"not a number\"}")
+    assert not_num.contains("\"code\":\"not_a_number\"")
+    let read_only = bridge_done("set", 403, "{\"error\":\"read_only\",\"message\":\"read only\"}")
+    assert read_only.contains("\"code\":\"read_only\"")
+    let down = bridge_done("get", 0, "")
+    assert down == "{\"ok\":false,\"code\":\"error\",\"error\":\"request failed\"}"
+}
+
+test "bridge plans stay on this artifact and go nowhere for bad nonces" (seed: u64) {
+    verify.property(seed: seed, trials: 48) { mut t =>
+        let nonce = if t.bool() { "vn0".clone() } else { "stale${t.pick(1000)}" }
+        let outgoing = nonce == "vn0"
+        let msg = "{\"vitrine\":1,\"nonce\":\"${nonce}\",\"op\":\"get\",\"key\":\"k${t.pick(1000)}\",\"scope\":\"${if t.bool() { "shared".clone() } else { "user".clone() }}\"}"
+        let p = bridge(msg)
+        let good = if outgoing {
+            p.url.starts_with("/api/v1/artifacts/art/kv/") || p.reply.contains("\"code\":\"invalid\"")
+        } else {
+            p.url == "" && p.reply.contains("\"code\":\"forbidden\"")
+        }
+        good
+    }
+}

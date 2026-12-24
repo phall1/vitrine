@@ -352,12 +352,6 @@ pub fn turn(snap_raw: str, event_raw: str) -> str needs { Dom } {
     let patched = overlay(move ready, stepped.patch)
     let source = patched.source.clone()
     paint(stepped.view, source)
-    if patched.has_viewer {
-        let id_json = if patched.viewer.viewer_id == "" { "null" } else { quote(patched.viewer.viewer_id) }
-        let owner = if patched.viewer.is_owner { "true" } else { "false" }
-        let can = if patched.viewer.can_write { "true" } else { "false" }
-        Dom.bridge(patched.viewer.id, "{\"id\":${id_json},\"isOwner\":${owner},\"canWrite\":${can}}", patched.viewer.vn)
-    }
     if patched.path != old_path {
         let replace: u32 = if action.kind == "boot" || action.kind == "pop" { 1 } else { 0 }
         Dom.nav(patched.path, replace)

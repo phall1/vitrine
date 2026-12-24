@@ -16,13 +16,11 @@ extern service Dom {
     fn version(id: [u8], label: [u8], meta: [u8], live: u32, on: u32) = "vw_version"
     fn cmd(id: [u8], label: [u8], hint: [u8]) = "vw_cmd"
     fn mount(src: [u8], sandbox: [u8], title: [u8], vn: [u8], flags: u32) = "vw_mount"
-    fn bridge(artifact: [u8], viewer: [u8], vn: [u8]) = "vw_bridge_cfg"
     fn unmount() = "vw_unmount"
     fn fetch(id: u32, op: [u8], key: [u8], method: [u8], url: [u8], body: [u8]) = "vw_fetch"
     fn open(url: [u8]) = "vw_open"
     fn copy(text: [u8]) = "vw_copy"
     fn logout() = "vw_logout"
-    fn store_get(key: [u8], mut out: [u8]) -> u32 = "vw_store_get"
     fn store_set(key: [u8], value: [u8]) = "vw_store_set"
 }
 
@@ -35,6 +33,7 @@ fn put(parent: str, tag: str, id: str, text: str, href: str, act: str, arg: str)
 }
 
 pub fn paint(view: View, source: str) needs { Dom } {
+    hide("boot", true)
     Dom.cls("body", "layout-${view.layout}")
     Dom.title(view.title)
     say("who", view.principal)
