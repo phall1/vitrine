@@ -1,5 +1,7 @@
 # Swapping the front end (vanilla TS or Rune/WASM)
 
+The default front end is the Blood app in `packages/blood`, compiled to `app/app.wasm`.
+`packages/web/src/app/main.ts` is the browser syscall table, not the application.
 Vitrine's server has no build-time coupling to `packages/web`. At build time
 `packages/server/scripts/gen.ts` embeds one static file tree into `src/generated/web.ts`; at runtime
 `packages/server/src/ui.ts` serves it. Any front end that satisfies the small contract below works,

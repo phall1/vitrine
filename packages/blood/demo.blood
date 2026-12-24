@@ -1,0 +1,96 @@
+namespace vitrine_web
+
+@derive(std.Json)
+struct DemoVersion {
+    id: str = ""
+    label: str = ""
+    created_at: str = ""
+    html: str = ""
+}
+
+@derive(std.Json)
+struct DemoRecord {
+    id: str = ""
+    title: str = ""
+    icon: str = ""
+    owner: str = ""
+    visibility: str = ""
+    live_version: str = ""
+    created_at: str = ""
+    updated_at: str = ""
+    src: str = ""
+    versions: Vec<DemoVersion> = []
+}
+
+@derive(std.Json)
+struct DemoFile {
+    artifacts: Vec<DemoRecord> = []
+}
+
+fn seed(id: str, title: str, icon: str, visibility: str, src: str, at: str) -> DemoRecord {
+    let versions = Vec.new<DemoVersion>()
+    versions.push(DemoVersion { id: "v_${id}", label: "first", created_at: at.clone() })
+    DemoRecord {
+        id: id.clone(),
+        title: title.clone(),
+        icon: icon.clone(),
+        owner: "you@demo",
+        visibility: visibility.clone(),
+        live_version: "v_${id}",
+        created_at: at.clone(),
+        updated_at: at.clone(),
+        src: src.clone(),
+        versions: versions,
+    }
+}
+
+pub fn demo_seed_file() -> DemoFile {
+    let artifacts = Vec.new<DemoRecord>()
+    artifacts.push(seed("c0de1a02-7f3b-4c58-9e21-5d8b6a4f0c93", "Vitrine, in vitrine", "box", "public", "/demo/a/vitrine-in-vitrine/index.html", "2026-12-01T00:00:00Z"))
+    artifacts.push(seed("4a7f9c21-3e5b-4d8a-9f1c-2b6d8e0a1c44", "Tide Chart", "chart", "public", "/demo/a/tide-chart/index.html", "2026-12-02T00:00:00Z"))
+    artifacts.push(seed("9d3c5e07-8b1a-4f62-a0d3-6c2e4f8b9a17", "Field Notes", "notes", "public", "/demo/a/field-notes/index.html", "2026-12-03T00:00:00Z"))
+    artifacts.push(seed("b8e2a6d4-1c9f-4b73-8e5a-0d7c3f9b2e68", "Palindrome", "page", "unlisted", "/demo/a/palindrome/index.html", "2026-12-04T00:00:00Z"))
+    DemoFile { artifacts: artifacts }
+}
+
+pub fn demo_load(raw: str) -> DemoFile {
+    if raw == "" { return demo_seed_file() }
+    std.json.decode<DemoFile>(raw) catch { std.json.Bad { .. } => demo_seed_file() }
+}
+
+fn to_artifact(r: DemoRecord) -> Artifact {
+    let live = r.versions.get_cloned(0) ?? DemoVersion {}
+    let i: u64 = 0
+    let src = r.src.clone()
+    while i < r.versions.len() {
+        let v = r.versions.get_cloned(i) ?? DemoVersion {}
+        if v.id == r.live_version && v.html == "" { }
+        i += 1
+    }
+    Artifact {
+        id: r.id.clone(),
+        title: r.title.clone(),
+        icon: r.icon.clone(),
+        owner: r.owner.clone(),
+        visibility: r.visibility.clone(),
+        live_version: r.live_version.clone(),
+        updated_ms: iso_ms(r.updated_at),
+        preview: src,
+        viewer: "/app/v/${r.id}",
+    }
+}
+
+pub fn demo_artifacts(file: DemoFile, scope: str) -> Vec<Artifact> {
+    let out = Vec.new<Artifact>()
+    let i: u64 = 0
+    while i < file.artifacts.len() {
+        let r = file.artifacts.get_cloned(i) ?? DemoRecord {}
+        if scope != "public" || r.visibility == "public" { out.push(to_artifact(r)) }
+        i += 1
+    }
+    out
+}
+
+pub fn demo_encode(file: DemoFile) -> str {
+    std.json.encode(file)
+}

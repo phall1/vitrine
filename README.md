@@ -99,9 +99,11 @@ Use a separate registrable domain for content if you'll host artifacts from peop
 
 ### Swap the front end (e.g. Rune/WASM)
 
-Point `VITRINE_WEB_DIST` at a prebuilt directory containing `index.html` and `app/index.html` before
-`bun run --cwd packages/server gen` (or `bun run infra:*`); binary assets such as `.wasm` are embedded and
-served as bytes. `bun run --cwd packages/web verify [dir]` validates a tree. Full contract:
+The live app is written in [Blood](https://blood-lang.org) and compiled to WebAssembly
+(`packages/blood`). The browser file is only the syscall table. Point `VITRINE_WEB_DIST` at a prebuilt
+directory containing `index.html` and `app/index.html` before `bun run --cwd packages/server gen` (or
+`bun run infra:*`); binary assets such as `.wasm` are embedded and served as bytes.
+`bun run --cwd packages/web verify [dir]` validates a tree. Full contract:
 [docs/FRONTEND.md](docs/FRONTEND.md).
 
 ## Develop
@@ -114,9 +116,8 @@ bun run --cwd packages/shared test
 bun run --cwd infra test && bun run --cwd infra typecheck
 bun run --cwd packages/web typecheck && bun run --cwd packages/web verify
 ```
-Layout: `packages/server` (Hono Worker, API + MCP + static serving), `packages/web` (landing + `/app`
-front end, built with `bun run --cwd packages/web build`; the server's `gen` step embeds `dist/` or
-`VITRINE_WEB_DIST`), `packages/cli`, `packages/shared` (types, API client, dependency-free hosting
+Layout: `packages/server` (Hono Worker, API + MCP + static serving), `packages/web` (landing + the Blood `/app` shell, built with `bun run --cwd packages/web build`,
+which needs the `blood` compiler; the server's `gen` step embeds `dist/` or `VITRINE_WEB_DIST`), `packages/cli`, `packages/shared` (types, API client, dependency-free hosting
 descriptors in `src/hosting.ts`), `infra` (Alchemy stack, composable hosters in `src/hosters/` — local,
 cloudflare, portable — and custom resources `LaunchdService` / `TailscaleServe` / `WorkerBundle` /
 `SelfHostKit`), `docs`, `evals`.

@@ -1,0 +1,331 @@
+namespace vitrine_web
+
+@derive(std.Json)
+struct Who {
+    principal: str = ""
+    via: str = ""
+    admin: bool = false
+}
+
+@derive(std.Json)
+struct ApiUrls {
+    viewer: str = ""
+    live: str = ""
+    preview: str = ""
+}
+
+@derive(std.Json)
+struct ApiArt {
+    id: str = ""
+    title: str = ""
+    icon: str = ""
+    owner: str = ""
+    visibility: str = ""
+    live_version: str = ""
+    updated_at: str = ""
+    urls: ApiUrls = ApiUrls {}
+}
+
+@derive(std.Json)
+struct ApiList {
+    artifacts: Vec<ApiArt> = []
+}
+
+@derive(std.Json)
+struct ApiVersion {
+    id: str = ""
+    label: Option<str> = .None
+    created_at: str = ""
+}
+
+@derive(std.Json)
+struct ApiArtMeta {
+    id: str = ""
+    title: str = ""
+    icon: str = ""
+    owner: str = ""
+    visibility: str = ""
+    live_version: str = ""
+    updated_at: str = ""
+}
+
+@derive(std.Json)
+struct ApiWho {
+    id: Option<str> = .None
+    isOwner: bool = false
+    canWrite: bool = false
+}
+
+@derive(std.Json)
+struct ApiUrls2 {
+    viewer: str = ""
+    raw: str = ""
+}
+
+@derive(std.Json)
+struct ApiViewer {
+    artifact: ApiArtMeta = ApiArtMeta {}
+    version: ApiVersion = ApiVersion {}
+    versions: Vec<ApiVersion> = []
+    src: str = ""
+    sandbox: str = ""
+    viewer: ApiWho = ApiWho {}
+    vn: str = ""
+    urls: ApiUrls2 = ApiUrls2 {}
+}
+
+@derive(std.Json)
+struct ApiErr {
+    message: str = ""
+}
+
+@derive(std.Json)
+struct IdWrap {
+    id: str = ""
+}
+
+@derive(std.Json)
+struct PubReply {
+    artifact: IdWrap = IdWrap {}
+}
+
+fn num(s: str) -> u64 {
+    std.num.parse_u64(s) catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }
+}
+
+fn err_message(body: str) -> str {
+    let parsed = std.json.decode<ApiErr>(body) catch { std.json.Bad { .. } => return "Request failed." }
+    if parsed.message == "" { return "Request failed." }
+    parsed.message
+}
+
+fn overlay(move snap: Snap, patch: Patch) -> Snap {
+    Snap {
+        path: patch.path.clone(),
+        search: patch.search.clone(),
+        selected: patch.selected.clone(),
+        palette_open: patch.palette_open,
+        palette_query: patch.palette_query.clone(),
+        confirm: patch.confirm.clone(),
+        toast: patch.toast.clone(),
+        studio_open: patch.studio_open,
+        studio: copy_studio(patch.studio),
+        show_source: patch.show_source,
+        show_diff: patch.show_diff,
+        ..snap
+    }
+}
+
+fn art_from(a: ApiArt) -> Artifact {
+    let preview = if a.urls.preview != "" { a.urls.preview.clone() } else { a.urls.live.clone() }
+    Artifact {
+        id: a.id.clone(),
+        title: a.title.clone(),
+        icon: a.icon.clone(),
+        owner: a.owner.clone(),
+        visibility: a.visibility.clone(),
+        live_version: a.live_version.clone(),
+        updated_ms: iso_ms(a.updated_at),
+        preview: preview,
+        viewer: a.urls.viewer.clone(),
+    }
+}
+
+fn vers_from(vs: Vec<ApiVersion>) -> Vec<Version> {
+    let out = Vec.new<Version>()
+    let i: u64 = 0
+    while i < vs.len() {
+        let v = vs.get_cloned(i) ?? ApiVersion {}
+        out.push(Version { id: v.id.clone(), label: v.label ?? "", created_ms: iso_ms(v.created_at) })
+        i += 1
+    }
+    out
+}
+
+fn take_list(move snap: Snap, body: str, scope: str) -> Snap {
+    let parsed = std.json.decode<ApiList>(body) catch { std.json.Bad { .. } => return Snap { list_status: "error", error: "Bad list.", list_for: scope.clone(), ..snap } }
+    let arts = Vec.new<Artifact>()
+    let i: u64 = 0
+    while i < parsed.artifacts.len() {
+        arts.push(art_from(parsed.artifacts.get_cloned(i) ?? ApiArt {}))
+        i += 1
+    }
+    Snap { artifacts: arts, list_for: scope.clone(), list_status: "ready", error: "", ..snap }
+}
+
+fn take_viewer(move snap: Snap, body: str, key: str) -> Snap {
+    let parsed = std.json.decode<ApiViewer>(body) catch { std.json.Bad { .. } => return Snap { viewer_status: "error", error: "Bad viewer.", viewer_for: key.clone(), ..snap } }
+    let a = parsed.artifact
+    let viewer = Viewer {
+        id: a.id.clone(),
+        title: a.title.clone(),
+        icon: a.icon.clone(),
+        owner: a.owner.clone(),
+        visibility: a.visibility.clone(),
+        live_version: a.live_version.clone(),
+        version_id: parsed.version.id.clone(),
+        version_label: parsed.version.label ?? "",
+        versions: vers_from(parsed.versions),
+        src: parsed.src.clone(),
+        sandbox: parsed.sandbox.clone(),
+        vn: parsed.vn.clone(),
+        raw: parsed.urls.raw.clone(),
+        viewer_url: parsed.urls.viewer.clone(),
+        is_owner: parsed.viewer.isOwner,
+        can_write: parsed.viewer.canWrite,
+        viewer_id: parsed.viewer.id ?? "",
+        updated_ms: iso_ms(a.updated_at),
+    }
+    Snap { viewer: viewer, has_viewer: true, viewer_for: key.clone(), viewer_status: "ready", error: "", ..snap }
+}
+
+fn take_who(move snap: Snap, status: u64, body: str) -> Snap {
+    if status == 401 || status == 0 { return Snap { signed_in: false, session: "ready", ..snap } }
+    if status != 200 { return Snap { session: "ready", error: err_message(body), ..snap } }
+    let who = std.json.decode<Who>(body) catch { std.json.Bad { .. } => return Snap { session: "ready", ..snap } }
+    Snap { signed_in: true, principal: who.principal.clone(), via: who.via.clone(), admin: who.admin, session: "ready", ..snap }
+}
+
+fn absorb_reply(move snap: Snap, action: Action) -> Snap {
+    let status = num(action.arg2)
+    if action.arg == "whoami" { return take_who(move snap, status, action.html_head) }
+    if status >= 400 {
+        let message = err_message(action.html_head)
+        if action.arg == "list" { return Snap { list_status: "error", list_for: action.arg3.clone(), error: message.clone(), toast: message, ..snap } }
+        if action.arg == "viewer" { return Snap { viewer_status: "error", viewer_for: action.arg3.clone(), error: message.clone(), toast: message, ..snap } }
+        return Snap { toast: message.clone(), studio: Studio { error: message, ..copy_studio(snap.studio) }, ..snap }
+    }
+    if action.arg == "list" { return take_list(move snap, action.html_head, action.arg3) }
+    if action.arg == "viewer" { return take_viewer(move snap, action.html_head, action.arg3) }
+    if action.arg == "source-prev" { return Snap { previous: action.html_head.clone(), previous_for: action.arg3.clone(), ..snap } }
+    if action.arg == "source" { return Snap { source: action.html_head.clone(), source_for: action.arg3.clone(), ..snap } }
+    if action.arg == "publish" {
+        let parsed = std.json.decode<PubReply>(action.html_head) catch { std.json.Bad { .. } => return Snap { toast: "Published, but the reply was unreadable.", ..snap } }
+        return Snap { path: viewer_path(parsed.artifact.id, "", ""), studio_open: false, toast: "", list_for: "", ..snap }
+    }
+    if action.arg == "save" { return Snap { studio_open: false, toast: "Saved.", path: viewer_path(snap.studio.id, "", ""), viewer_for: "", ..snap } }
+    if action.arg == "delete" { return Snap { path: "/app/", toast: "Deleted.", list_for: "", has_viewer: false, ..snap } }
+    if action.arg == "patch" || action.arg == "rollback" { return Snap { viewer_for: "", toast: "", ..snap } }
+    snap
+}
+
+fn boot_demo(move snap: Snap, raw: str) -> Snap {
+    let file = demo_load(raw)
+    let encoded = demo_encode(file)
+    Snap {
+        mode: "demo",
+        signed_in: true,
+        principal: "you@demo",
+        via: "demo",
+        session: "ready",
+        demo_raw: encoded,
+        artifacts: demo_artifacts(file, "mine"),
+        list_for: "mine",
+        list_status: "ready",
+        ..snap
+    }
+}
+
+fn absorb(move snap: Snap, action: Action) -> Snap {
+    let with_now = Snap { now_ms: action.now_ms, ..snap }
+    if action.kind == "boot" {
+        let booted = Snap { mode: action.arg.clone(), writable: action.arg2 == "1", path: action.path.clone(), ..with_now }
+        if action.arg == "demo" { return boot_demo(move booted, action.html_head) }
+        return booted
+    }
+    if action.kind == "pop" { return Snap { path: action.path.clone(), ..with_now } }
+    if action.kind == "reply" { return absorb_reply(move with_now, action) }
+    with_now
+}
+
+fn quote(s: str) -> str {
+    let out = "\""
+    let i: u64 = 0
+    while i < s.len() {
+        let b = s.byte(i)
+        if b == 10 { out.push("\\n"); i += 1; continue }
+        if b == 13 { out.push("\\r"); i += 1; continue }
+        if b == 34 || b == 92 { out.push("\\") }
+        if b < 32 { i += 1; continue }
+        out.push(s[i..i + 1].clone())
+        i += 1
+    }
+    out.push("\"")
+    out
+}
+
+fn title_field(title: str) -> str {
+    if title == "" { return "" }
+    "\"title\":${quote(title)},"
+}
+
+fn write_body(effect: Effect) -> str {
+    if effect.op == "publish" {
+        return "{${title_field(effect.a)}\"icon\":\"${effect.d}\",\"visibility\":${quote(effect.b)},\"label\":${quote(effect.c)},\"files\":[{\"path\":\"index.html\",\"content\":\"@@VITRINE_HTML@@\"}]}"
+    }
+    if effect.op == "save" {
+        return "{\"base_version\":${quote(effect.b)},\"mode\":\"replace\",${title_field(effect.c)}\"label\":${quote(effect.d)},\"files\":[{\"path\":\"index.html\",\"content\":\"@@VITRINE_HTML@@\"}]}"
+    }
+    if effect.op == "patch" { return "{\"visibility\":${quote(effect.b)}}" }
+    if effect.op == "rollback" { return "{\"version\":${quote(effect.b)},\"base_version\":${quote(effect.c)}}" }
+    ""
+}
+
+fn mark_loading(move snap: Snap, effect: Effect) -> Snap {
+    if effect.op == "list" { return Snap { list_for: "loading", list_status: "loading", ..snap } }
+    if effect.op == "viewer" { return Snap { viewer_for: "loading", viewer_status: "loading", ..snap } }
+    if effect.op == "whoami" { return Snap { session: "loading", ..snap } }
+    if effect.op == "source" && effect.c == "previous" { return Snap { previous_for: "loading", ..snap } }
+    if effect.op == "source" { return Snap { source_for: "loading", ..snap } }
+    snap
+}
+
+fn dispatch(move snap: Snap, effects: Vec<Effect>) -> Snap needs { Dom } {
+    let i: u64 = 0
+    let cur = snap
+    while i < effects.len() {
+        let effect = effects.get_cloned(i) ?? Effect {}
+        if effect.op == "copy" { Dom.copy(effect.a) }
+        if effect.op == "open" { Dom.open(effect.a) }
+        if effect.op == "logout" { Dom.logout() }
+        if effect.op == "list" || effect.op == "viewer" || effect.op == "whoami" || effect.op == "source" || effect.op == "publish" || effect.op == "save" || effect.op == "patch" || effect.op == "delete" || effect.op == "rollback" {
+            cur.req += 1
+            let id = cur.req.to_u32()
+            if effect.op == "delete" { Dom.fetch(id, "delete", effect.a, "DELETE", "/api/v1/artifacts/${effect.a}", "") }
+            if effect.op == "publish" { Dom.fetch(id, "publish", "", "POST", "/api/v1/artifacts", write_body(effect)) }
+            if effect.op == "save" { Dom.fetch(id, "save", effect.a, "POST", "/api/v1/artifacts/${effect.a}/versions", write_body(effect)) }
+            if effect.op == "patch" { Dom.fetch(id, "patch", effect.a, "PATCH", "/api/v1/artifacts/${effect.a}", write_body(effect)) }
+            if effect.op == "rollback" { Dom.fetch(id, "rollback", effect.a, "POST", "/api/v1/artifacts/${effect.a}/rollback", write_body(effect)) }
+            if effect.op == "list" || effect.op == "viewer" || effect.op == "whoami" || effect.op == "source" { run_effect(effect, id) }
+            cur = mark_loading(move cur, effect)
+        }
+        i += 1
+    }
+    cur
+}
+
+pub fn turn(snap_raw: str, event_raw: str) -> str needs { Dom } {
+    let snap = if snap_raw == "" { snap_blank() } else { std.json.decode<Snap>(snap_raw) catch { std.json.Bad { .. } => snap_blank() } }
+    let action = std.json.decode<Action>(event_raw) catch { std.json.Bad { .. } => Action { kind: "paint" } }
+    let ready = absorb(move snap, action)
+    if action.kind == "boot" && action.arg == "demo" && ready.demo_raw != "" {
+        Dom.store_set("vitrine.demo.v1", ready.demo_raw)
+    }
+    let old_path = ready.path.clone()
+    let stepped = step(ready, action)
+    let patched = overlay(move ready, stepped.patch)
+    let source = patched.source.clone()
+    paint(stepped.view, source)
+    if patched.has_viewer {
+        let id_json = if patched.viewer.viewer_id == "" { "null" } else { quote(patched.viewer.viewer_id) }
+        let owner = if patched.viewer.is_owner { "true" } else { "false" }
+        let can = if patched.viewer.can_write { "true" } else { "false" }
+        Dom.bridge(patched.viewer.id, "{\"id\":${id_json},\"isOwner\":${owner},\"canWrite\":${can}}", patched.viewer.vn)
+    }
+    if patched.path != old_path {
+        let replace: u32 = if action.kind == "boot" || action.kind == "pop" { 1 } else { 0 }
+        Dom.nav(patched.path, replace)
+    }
+    let done = dispatch(move patched, stepped.effects)
+    std.json.encode(done)
+}

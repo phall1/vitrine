@@ -78,8 +78,8 @@ export default {
       return new Response(req.method === "HEAD" ? null : res.body, { status: 200, headers });
     }
 
-    // Static assets (JS/CSS/llms/favicon).
-    if (STATIC_FILES.has(path) || path === "/favicon.ico") {
+    // Built assets, including the Blood module. Extension paths are files; SPA routes are not.
+    if (STATIC_FILES.has(path) || path === "/favicon.ico" || /\.[a-z0-9]+$/i.test(path)) {
       const res = await asset(env, path === "/favicon.ico" ? "/favicon.svg" : path, req);
       if (!res) return text(404, "not found");
       return res;

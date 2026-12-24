@@ -1,0 +1,40 @@
+namespace vitrine_web
+
+// Storage-bridge rules. The shim posts whatever this returns and fetches only the URL it names.
+@derive(std.Json)
+pub struct BridgePlan {
+    reply: str = ""
+    url: str = ""
+    method: str = ""
+    body: str = ""
+}
+
+fn refuse(code: str, message: str) -> BridgePlan {
+    BridgePlan { reply: "{\"ok\":false,\"code\":\"${code}\",\"error\":\"${message}\"}" }
+}
+
+pub fn bridge_plan(op: str, key: str, scope: str, nonce: str, vn: str, artifact: str) -> BridgePlan {
+    if nonce != vn {
+        return refuse("forbidden", "vitrine.storage refused: this page was not loaded by the viewer")
+    }
+    if op == "hello" { return BridgePlan { reply: "{\"ok\":true,\"result\":null}" } }
+    let use_scope = if scope == "" { "shared" } else { scope.clone() }
+    if use_scope != "shared" && use_scope != "user" { return refuse("invalid", "scope must be shared or user") }
+    if op != "list" && key == "" { return refuse("invalid", "key must be a non-empty string") }
+    let base = "/api/v1/artifacts/${artifact}/kv"
+    if op == "get" { return BridgePlan { url: "${base}/${key}?scope=${use_scope}&optional=1", method: "GET" } }
+    if op == "list" { return BridgePlan { url: "${base}?scope=${use_scope}&prefix=", method: "GET" } }
+    if op == "delete" { return BridgePlan { url: "${base}/${key}?scope=${use_scope}", method: "DELETE" } }
+    if op == "set" || op == "incr" { return BridgePlan { url: "${base}/${key}?scope=${use_scope}", method: if op == "set" { "PUT" } else { "POST" } } }
+    refuse("invalid", "unknown op")
+}
+
+pub fn bridge_reply(status: u64, body: str, op: str) -> str {
+    if status < 200 || status >= 300 {
+        return "{\"ok\":false,\"code\":\"error\",\"error\":\"request failed\"}"
+    }
+    if op == "get" || op == "list" || op == "delete" || op == "incr" || op == "set" {
+        return "{\"ok\":true,\"raw\":${body}}"
+    }
+    "{\"ok\":true,\"result\":true}"
+}

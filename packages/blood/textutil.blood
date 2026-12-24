@@ -1,0 +1,103 @@
+namespace vitrine_web
+
+pub fn iso_ms(s: str) -> u64 {
+    let ts = std.time.parse_rfc3339(s) catch { std.Malformed { .. } => return 0 }
+    if ts.ns <= 0 { return 0 }
+    let ms = ts.ns / 1_000_000
+    if ms > 0 { return ms.to_u64() }
+    0
+}
+
+pub fn ago(now_ms: u64, then_ms: u64) -> str {
+    if then_ms >= now_ms { return "just now" }
+    let s = (now_ms - then_ms) / 1000
+    if s < 60 { return "just now" }
+    if s < 3600 { return count(s / 60, "minute") }
+    if s < 86400 { return count(s / 3600, "hour") }
+    if s < 2592000 { return count(s / 86400, "day") }
+    if s < 31536000 { return count(s / 2592000, "month") }
+    count(s / 31536000, "year")
+}
+
+fn count(n: u64, unit: str) -> str {
+    let out = ""
+    std.text.push_u64(mut out, n)
+    out.push(" ")
+    out.push(unit)
+    if n != 1 { out.push("s") }
+    out.push(" ago")
+    out
+}
+
+pub fn matches_query(query: str, title: str, id: str) -> bool {
+    let q = std.text.ascii_lower_str(query.trim())
+    if q == "" { return true }
+    if std.text.ascii_lower_str(title).contains(q) { return true }
+    std.text.ascii_lower_str(id).contains(q)
+}
+
+@derive(std.Json, Eq)
+pub struct DiffLine {
+    kind: str = ""
+    text: str = ""
+}
+
+fn line_at(lines: Vec<str>, i: u64) -> str {
+    lines.get_cloned(i) ?? ""
+}
+
+fn push_diff(mut out: Vec<DiffLine>, kind: str, text: str) {
+    out.push(DiffLine { kind: kind.clone(), text: text.clone() })
+}
+
+// Prefix/suffix diff. Enough for a page edit, and it stays linear.
+pub fn diff_lines(before: str, after: str) -> Vec<DiffLine> {
+    let a = before.replace("\r", "").lines()
+    let b = after.replace("\r", "").lines()
+    if a.len() > 400 || b.len() > 400 {
+        let note = Vec.new<DiffLine>()
+        push_diff(mut note, "note", "Too long to diff here.")
+        return note
+    }
+    let head: u64 = 0
+    while head < a.len() && head < b.len() && line_at(a, head) == line_at(b, head) { head += 1 }
+    let ae = a.len()
+    let be = b.len()
+    while ae > head && be > head && line_at(a, ae - 1) == line_at(b, be - 1) {
+        ae -= 1
+        be -= 1
+    }
+    let out = Vec.new<DiffLine>()
+    let ctx = if head > 2 { head - 2 } else { 0 }
+    let i = ctx
+    while i < head {
+        push_diff(mut out, "same", line_at(a, i))
+        i += 1
+    }
+    let j = head
+    while j < ae {
+        push_diff(mut out, "del", line_at(a, j))
+        j += 1
+    }
+    let k = head
+    while k < be {
+        push_diff(mut out, "add", line_at(b, k))
+        k += 1
+    }
+    let tail = 0u64
+    while tail < 2 && ae + tail < a.len() {
+        push_diff(mut out, "same", line_at(a, ae + tail))
+        tail += 1
+    }
+    out
+}
+
+pub fn diff_is_empty(lines: Vec<DiffLine>) -> bool {
+    let i: u64 = 0
+    while i < lines.len() {
+        let kind = (lines.get_cloned(i) ?? DiffLine {}).kind
+        if kind == "add" || kind == "del" { return false }
+        i += 1
+    }
+    true
+}

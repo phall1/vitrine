@@ -1,0 +1,43 @@
+namespace vitrine_web
+
+test "home paths collapse" {
+    assert parse_route("/").name == "home"
+    assert parse_route("/app").name == "home"
+    assert parse_route("/app/").name == "home"
+    assert parse_route("/index.html").name == "home"
+}
+
+test "explore publish and login keep their query" {
+    assert parse_route("/explore").name == "explore"
+    assert parse_route("/app/explore").name == "explore"
+    assert parse_route("/app/publish?id=abc").edit_id == "abc"
+    assert parse_route("/login?error=1").login_error
+    assert !parse_route("/login").login_error
+}
+
+test "viewer id and version round-trip" {
+    let route = parse_route("/v/abc%20d?version=v_1")
+    assert route.name == "viewer"
+    assert route.id == "abc d"
+    assert route.version == "v_1"
+    let back = parse_route(viewer_path("abc d", "v_1", "v_live"))
+    assert back.id == "abc d"
+    assert back.version == "v_1"
+    let live = parse_route(viewer_path("abc", "v_live", "v_live"))
+    assert live.version == ""
+}
+
+test "a slash inside the id is not a viewer" {
+    assert parse_route("/app/v/a/b").name == "notfound"
+}
+
+test "percent-encoding keeps a space" (seed: u64, mut random: std.Tape) {
+    let n = random.pick(40)
+    let word = "a b"
+    let i: u64 = 0
+    while i < n {
+        assert pct_decode(pct_encode(word)) == word
+        i += 1
+    }
+    assert pct_encode("a b") == "a%20b"
+}

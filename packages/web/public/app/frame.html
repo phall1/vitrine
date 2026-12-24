@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>preview</title>
+</head>
+<body>
+<script>
+(() => {
+  addEventListener("message", (event) => {
+    const data = event.data;
+    if (!data || data.demoFrame !== 1 || data.type !== "html" || typeof data.html !== "string") return;
+    document.open();
+    document.write(data.html);
+    document.close();
+  });
+  parent.postMessage({ demoFrame: 1, type: "ready" }, "*");
+})();
+</script>
+</body>
+</html>

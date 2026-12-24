@@ -1,0 +1,279 @@
+namespace vitrine_web
+
+// Host contract. JavaScript owns the snapshot and the browser. Blood is a pure step:
+//   { snap, action } -> { patch, effects, view }
+// The host writes patch fields back, runs effects, then steps again.
+// Effects: list a=scope | viewer a=id b=version | source a=id b=version c=previous?
+//   publish a=title b=visibility c=label d=icon | save a=id b=base c=title d=label
+//   patch a=id b=visibility | rollback a=id b=version c=base | delete a=id
+//   copy a=text | open a=url | logout
+// Action save carries arg=title arg2=visibility arg3=label html_head html_len.
+// The host keeps the page body; Blood never echoes it.
+
+pub const SANDBOX: str = "allow-scripts allow-forms allow-popups allow-modals allow-downloads"
+
+@derive(std.Json)
+pub struct Artifact {
+    id: str = ""
+    title: str = ""
+    icon: str = ""
+    owner: str = ""
+    visibility: str = ""
+    live_version: str = ""
+    updated_ms: u64 = 0
+    preview: str = ""
+    viewer: str = ""
+}
+
+@derive(std.Json)
+pub struct Version {
+    id: str = ""
+    label: str = ""
+    created_ms: u64 = 0
+}
+
+@derive(std.Json)
+pub struct Studio {
+    id: str = ""
+    base: str = ""
+    title: str = ""
+    visibility: str = "private"
+    label: str = ""
+    error: str = ""
+}
+
+@derive(std.Json)
+pub struct Viewer {
+    id: str = ""
+    title: str = ""
+    icon: str = ""
+    owner: str = ""
+    visibility: str = ""
+    live_version: str = ""
+    version_id: str = ""
+    version_label: str = ""
+    versions: Vec<Version> = []
+    src: str = ""
+    sandbox: str = ""
+    vn: str = ""
+    raw: str = ""
+    viewer_url: str = ""
+    is_owner: bool = false
+    can_write: bool = false
+    viewer_id: str = ""
+    updated_ms: u64 = 0
+}
+
+@derive(std.Json)
+pub struct Snap {
+    now_ms: u64 = 0
+    mode: str = "live"
+    writable: bool = false
+    signed_in: bool = false
+    principal: str = ""
+    via: str = ""
+    admin: bool = false
+    path: str = "/app/"
+    search: str = ""
+    selected: str = ""
+    palette_open: bool = false
+    palette_query: str = ""
+    confirm: str = ""
+    toast: str = ""
+    studio_open: bool = false
+    studio: Studio = Studio {}
+    show_source: bool = false
+    show_diff: bool = false
+    typing: bool = false
+    list_for: str = ""
+    list_status: str = "idle"
+    viewer_for: str = ""
+    viewer_status: str = "idle"
+    session: str = ""
+    demo_raw: str = ""
+    req: u64 = 0
+    source: str = ""
+    source_for: str = ""
+    previous: str = ""
+    previous_for: str = ""
+    artifacts: Vec<Artifact> = []
+    viewer: Viewer = Viewer {}
+    has_viewer: bool = false
+    error: str = ""
+}
+
+@derive(std.Json)
+pub struct Action {
+    kind: str = ""
+    arg: str = ""
+    arg2: str = ""
+    arg3: str = ""
+    html_head: str = ""
+    html_len: u64 = 0
+    now_ms: u64 = 0
+    path: str = ""
+    nonce: str = ""
+}
+
+@derive(std.Json)
+pub struct Patch {
+    path: str = "/app/"
+    search: str = ""
+    selected: str = ""
+    palette_open: bool = false
+    palette_query: str = ""
+    confirm: str = ""
+    toast: str = ""
+    studio_open: bool = false
+    studio: Studio = Studio {}
+    show_source: bool = false
+    show_diff: bool = false
+}
+
+@derive(std.Json)
+pub struct Effect {
+    op: str = ""
+    a: str = ""
+    b: str = ""
+    c: str = ""
+    d: str = ""
+}
+
+@derive(std.Json)
+pub struct Act {
+    id: str = ""
+    label: str = ""
+    arg: str = ""
+}
+
+@derive(std.Json)
+pub struct Link {
+    id: str = ""
+    label: str = ""
+    href: str = ""
+    on: bool = false
+}
+
+@derive(std.Json)
+pub struct Row {
+    id: str = ""
+    title: str = ""
+    meta: str = ""
+    on: bool = false
+}
+
+@derive(std.Json)
+pub struct Ver {
+    id: str = ""
+    label: str = ""
+    meta: str = ""
+    live: bool = false
+    on: bool = false
+}
+
+@derive(std.Json)
+pub struct Glass {
+    kind: str = "empty"
+    src: str = ""
+    sandbox: str = ""
+    title: str = ""
+    vn: str = ""
+    blob: bool = false
+    kicker: str = ""
+    headline: str = ""
+    body: str = ""
+}
+
+@derive(std.Json)
+pub struct Plate {
+    show: bool = false
+    kicker: str = ""
+    title: str = ""
+    visibility: str = ""
+    owner: bool = false
+    actions: Vec<Act> = []
+}
+
+@derive(std.Json)
+pub struct Card {
+    show: bool = false
+    kicker: str = ""
+    title: str = ""
+    body: str = ""
+    error: str = ""
+    token_form: bool = false
+    actions: Vec<Act> = []
+}
+
+@derive(std.Json)
+pub struct StudioView {
+    show: bool = false
+    heading: str = ""
+    title: str = ""
+    visibility: str = ""
+    label: str = ""
+    error: str = ""
+    submit: str = ""
+    note: str = ""
+}
+
+@derive(std.Json)
+pub struct Cmd {
+    id: str = ""
+    label: str = ""
+    hint: str = ""
+}
+
+@derive(std.Json)
+pub struct View {
+    title: str = "vitrine"
+    layout: str = "card"
+    focus: str = ""
+    principal: str = ""
+    who_action: str = ""
+    mode_chip: str = ""
+    links: Vec<Link> = []
+    rail_show: bool = false
+    rail_query: str = ""
+    rail_placeholder: str = "Search"
+    rows: Vec<Row> = []
+    rail_empty: str = ""
+    primary_show: bool = false
+    primary: Act = Act {}
+    glass: Glass = Glass {}
+    plate: Plate = Plate {}
+    versions_show: bool = false
+    versions: Vec<Ver> = []
+    privacy: str = ""
+    card: Card = Card {}
+    studio: StudioView = StudioView {}
+    palette_open: bool = false
+    palette_query: str = ""
+    commands: Vec<Cmd> = []
+    toast: str = ""
+    confirm: str = ""
+    confirm_title: str = ""
+    confirm_body: str = ""
+    source_show: bool = false
+    source_note: str = ""
+    diff_show: bool = false
+    diff_note: str = ""
+    diff: Vec<DiffLine> = []
+}
+
+@derive(std.Json)
+pub struct Step {
+    patch: Patch = Patch {}
+    effects: Vec<Effect> = []
+    view: View = View {}
+}
+
+@derive(std.Json)
+pub struct Req {
+    snap: Snap = Snap {}
+    action: Action = Action {}
+}
+
+pub fn snap_blank() -> Snap { Snap {} }
+
+pub fn action_paint() -> Action { Action { kind: "paint" } }

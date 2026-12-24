@@ -1,0 +1,769 @@
+namespace vitrine_web
+
+fn can_write(snap: Snap) -> bool { snap.writable && snap.signed_in }
+
+fn can_edit(snap: Snap) -> bool {
+    can_write(snap) && snap.has_viewer && snap.viewer.is_owner && snap.viewer.id != ""
+}
+
+fn is_visibility(v: str) -> bool {
+    v == "private" || v == "unlisted" || v == "public"
+}
+
+fn vis_name(kind: str, arg: str) -> str {
+    if kind == "visibility" && is_visibility(arg) { return arg.clone() }
+    if kind == "vis-private" { return "private" }
+    if kind == "vis-unlisted" { return "unlisted" }
+    if kind == "vis-public" { return "public" }
+    ""
+}
+
+fn can_sign_out(via: str) -> bool {
+    via == "cookie" || via == "tailscale" || via == "access" || via == "header"
+}
+
+fn has_mod(mods: str, name: str) -> bool { mods.contains(name) }
+
+fn viewer_key(id: str, version: str) -> str { "${id}@${version}" }
+
+fn list_scope_of(route: Route) -> str {
+    if route.name == "explore" { return "public" }
+    "mine"
+}
+
+fn wants_list(snap: Snap, route: Route) -> bool {
+    if route.name == "explore" { return true }
+    route.name == "home" && snap.signed_in
+}
+
+fn copy_studio(s: Studio) -> Studio {
+    Studio {
+        id: s.id.clone(),
+        base: s.base.clone(),
+        title: s.title.clone(),
+        visibility: s.visibility.clone(),
+        label: s.label.clone(),
+        error: s.error.clone(),
+    }
+}
+
+pub fn patch_from(snap: Snap) -> Patch {
+    Patch {
+        path: snap.path.clone(),
+        search: snap.search.clone(),
+        selected: snap.selected.clone(),
+        palette_open: snap.palette_open,
+        palette_query: snap.palette_query.clone(),
+        confirm: snap.confirm.clone(),
+        toast: snap.toast.clone(),
+        studio_open: snap.studio_open,
+        studio: copy_studio(snap.studio),
+        show_source: snap.show_source,
+        show_diff: snap.show_diff,
+    }
+}
+
+fn go(move patch: Patch, path: str) -> Patch {
+    Patch {
+        path: path.clone(),
+        palette_open: false,
+        confirm: "",
+        toast: "",
+        show_source: false,
+        show_diff: false,
+        studio_open: false,
+        ..patch
+    }
+}
+
+fn matching(snap: Snap, query: str) -> Vec<Artifact> {
+    let out = Vec.new<Artifact>()
+    let i: u64 = 0
+    while i < snap.artifacts.len() {
+        let a = snap.artifacts.get_cloned(i) ?? Artifact {}
+        if matches_query(query, a.title, a.id) { out.push(a) }
+        i += 1
+    }
+    out
+}
+
+fn index_of(rows: Vec<Artifact>, id: str) -> u64 {
+    let i: u64 = 0
+    while i < rows.len() {
+        if (rows.get_cloned(i) ?? Artifact {}).id == id { return i }
+        i += 1
+    }
+    0
+}
+
+fn contains_id(rows: Vec<Artifact>, id: str) -> bool {
+    let i: u64 = 0
+    while i < rows.len() {
+        if (rows.get_cloned(i) ?? Artifact {}).id == id { return true }
+        i += 1
+    }
+    false
+}
+
+fn move_selected(snap: Snap, move patch: Patch, down: bool) -> Patch {
+    let rows = matching(snap, patch.search)
+    if rows.len() == 0 { return patch }
+    if !contains_id(rows, patch.selected) {
+        return Patch { selected: (rows.get_cloned(0) ?? Artifact {}).id.clone(), ..patch }
+    }
+    let cur = index_of(rows, patch.selected)
+    let next = if down {
+        if cur + 1 >= rows.len() { cur } else { cur + 1 }
+    } else {
+        if cur == 0 { 0 } else { cur - 1 }
+    }
+    Patch { selected: (rows.get_cloned(next) ?? Artifact {}).id.clone(), ..patch }
+}
+
+fn autoselect(snap: Snap, move patch: Patch) -> Patch {
+    if patch.selected != "" { return patch }
+    let rows = matching(snap, patch.search)
+    let first = rows.get_cloned(0) ?? Artifact {}
+    if first.id == "" { return patch }
+    Patch { selected: first.id.clone(), ..patch }
+}
+
+fn open_studio(move patch: Patch, id: str, base: str, title: str, visibility: str) -> Patch {
+    let vis = if is_visibility(visibility) { visibility.clone() } else { "private" }
+    Patch {
+        path: publish_path(id),
+        studio_open: true,
+        palette_open: false,
+        confirm: "",
+        show_source: false,
+        show_diff: false,
+        studio: Studio { id: id.clone(), base: base.clone(), title: title.clone(), visibility: vis, label: "", error: "" },
+        ..patch
+    }
+}
+
+fn apply_nav(snap: Snap, action: Action, move patch: Patch) -> Patch {
+    if action.kind == "navigate" || action.kind == "pop" { return autoselect(snap, go(patch, action.arg)) }
+    if action.kind == "search" { return Patch { search: action.arg.clone(), ..patch } }
+    if action.kind == "palette" {
+        if action.arg == "close" { return Patch { palette_open: false, ..patch } }
+        if action.arg == "query" { return Patch { palette_open: true, palette_query: action.arg2.clone(), ..patch } }
+        return Patch { palette_open: !patch.palette_open, palette_query: "", ..patch }
+    }
+    if action.kind == "collection" { return autoselect(snap, go(patch, "/app/")) }
+    if action.kind == "explore" { return go(patch, "/app/explore") }
+    if action.kind == "sign-in" { return go(patch, "/app/login") }
+    if action.kind == "new" && can_write(snap) { return open_studio(patch, "", "", "", "private") }
+    patch
+}
+
+fn apply_piece(snap: Snap, action: Action, move patch: Patch) -> Patch {
+    if action.kind == "open" { return go(patch, viewer_path(action.arg, "", "")) }
+    if action.kind == "version" {
+        return go(patch, viewer_path(snap.viewer.id, action.arg, snap.viewer.live_version))
+    }
+    if action.kind == "edit" && can_edit(snap) {
+        return open_studio(patch, snap.viewer.id, snap.viewer.version_id, snap.viewer.title, snap.viewer.visibility)
+    }
+    if action.kind == "delete" && can_edit(snap) { return Patch { confirm: "delete", palette_open: false, ..patch } }
+    if action.kind == "rollback" && can_edit(snap) && snap.viewer.version_id != snap.viewer.live_version {
+        return Patch { confirm: "rollback", palette_open: false, ..patch }
+    }
+    if action.kind == "confirm-no" { return Patch { confirm: "", ..patch } }
+    if action.kind == "source" && snap.has_viewer {
+        return Patch { show_source: !patch.show_source, show_diff: false, palette_open: false, ..patch }
+    }
+    if action.kind == "changes" && snap.has_viewer {
+        return Patch { show_diff: !patch.show_diff, show_source: false, palette_open: false, ..patch }
+    }
+    if action.kind == "visibility" && can_edit(snap) && is_visibility(action.arg) {
+        return Patch { palette_open: false, ..patch }
+    }
+    patch
+}
+
+fn apply_key(snap: Snap, action: Action, move patch: Patch) -> Patch {
+    let key = action.arg.clone()
+    let mods = action.arg2.clone()
+    if (has_mod(mods, "meta") || has_mod(mods, "ctrl")) && key == "k" && !has_mod(mods, "shift") {
+        return Patch { palette_open: !patch.palette_open, palette_query: "", ..patch }
+    }
+    if key == "Escape" {
+        if patch.palette_open { return Patch { palette_open: false, ..patch } }
+        if patch.confirm != "" { return Patch { confirm: "", ..patch } }
+        if patch.show_source || patch.show_diff { return Patch { show_source: false, show_diff: false, ..patch } }
+        if patch.studio_open { return go(patch, "/app/") }
+        let route = parse_route(patch.path)
+        if route.name == "viewer" || route.name == "explore" || route.name == "login" { return go(patch, "/app/") }
+        return patch
+    }
+    if snap.typing { return patch }
+    if key == "/" { return patch }
+    if key == "j" || key == "ArrowDown" { return move_selected(snap, patch, true) }
+    if key == "k" || key == "ArrowUp" { return move_selected(snap, patch, false) }
+    if key == "Enter" {
+        let rows = matching(snap, patch.search)
+        let id = if contains_id(rows, patch.selected) { patch.selected.clone() } else { (rows.get_cloned(0) ?? Artifact {}).id.clone() }
+        if id == "" { return patch }
+        return go(patch, viewer_path(id, "", ""))
+    }
+    if key == "n" && can_write(snap) { return open_studio(patch, "", "", "", "private") }
+    if key == "e" && can_edit(snap) {
+        return open_studio(patch, snap.viewer.id, snap.viewer.version_id, snap.viewer.title, snap.viewer.visibility)
+    }
+    patch
+}
+
+fn save_error(action: Action) -> str {
+    if action.html_len == 0 { return "The page is empty." }
+    if action.arg.len() > 200 { return "Title is too long." }
+    if action.arg3.len() > 80 { return "Label is too long." }
+    if action.arg2 != "" && !is_visibility(action.arg2) { return "Visibility must be private, unlisted, or public." }
+    ""
+}
+
+fn apply_form(action: Action, move patch: Patch) -> Patch {
+    if action.kind == "fail" {
+        return Patch { toast: action.arg.clone(), studio: Studio { error: action.arg.clone(), ..patch.studio }, ..patch }
+    }
+    if action.kind != "save" { return patch }
+    let err = save_error(action)
+    if err == "" { return Patch { studio: Studio { error: "", title: action.arg.clone(), visibility: action.arg2.clone(), label: action.arg3.clone(), ..patch.studio }, ..patch } }
+    Patch { studio: Studio { error: err.clone(), ..patch.studio }, toast: err, ..patch }
+}
+
+fn is_nav(kind: str) -> bool {
+    " navigate pop search palette collection explore sign-in new ".contains(" ${kind} ")
+}
+
+fn is_piece(kind: str) -> bool {
+    " open version edit delete rollback confirm-no source changes visibility ".contains(" ${kind} ")
+}
+
+pub fn apply(snap: Snap, action: Action) -> Patch {
+    let base = patch_from(snap)
+    if action.kind == "paint" || action.kind == "boot" || action.kind == "" { return autoselect(snap, base) }
+    if is_nav(action.kind) { return apply_nav(snap, action, base) }
+    if is_piece(action.kind) { return apply_piece(snap, action, base) }
+    if action.kind == "key" { return apply_key(snap, action, base) }
+    if action.kind == "save" || action.kind == "fail" { return apply_form(action, move base) }
+    if action.kind == "studio-vis" && is_visibility(action.arg) {
+        let studio = copy_studio(base.studio)
+        return Patch { studio: Studio { visibility: action.arg.clone(), ..studio }, ..base }
+    }
+    if action.kind == "confirm-yes" { return Patch { confirm: "", ..base } }
+    base
+}
+
+fn one(op: str, a: str, b: str, c: str, d: str) -> Effect {
+    Effect { op: op.clone(), a: a.clone(), b: b.clone(), c: c.clone(), d: d.clone() }
+}
+
+fn push_effect(mut out: Vec<Effect>, move effect: Effect) { out.push(move effect) }
+
+fn confirm_effects(snap: Snap) -> Vec<Effect> {
+    let out = Vec.new<Effect>()
+    if !can_edit(snap) { return out }
+    if snap.confirm == "delete" { push_effect(mut out, one("delete", snap.viewer.id, "", "", "")) }
+    if snap.confirm == "rollback" && snap.viewer.version_id != snap.viewer.live_version {
+        push_effect(mut out, one("rollback", snap.viewer.id, snap.viewer.version_id, snap.viewer.live_version, ""))
+    }
+    out
+}
+
+fn save_effects(snap: Snap, action: Action) -> Vec<Effect> {
+    let out = Vec.new<Effect>()
+    if save_error(action) != "" { return out }
+    if !can_write(snap) { return out }
+    let vis = if is_visibility(action.arg2) { action.arg2.clone() } else { "private" }
+    if snap.studio.id == "" {
+        push_effect(mut out, one("publish", action.arg, vis, action.arg3, "page"))
+        return out
+    }
+    if !can_edit(snap) || snap.studio.id != snap.viewer.id { return out }
+    push_effect(mut out, one("save", snap.studio.id, snap.studio.base, action.arg, action.arg3))
+    if vis != snap.viewer.visibility { push_effect(mut out, one("patch", snap.studio.id, vis, "", "")) }
+    out
+}
+
+fn action_effects(snap: Snap, action: Action) -> Vec<Effect> {
+    if action.kind == "confirm-yes" { return confirm_effects(snap) }
+    if action.kind == "save" { return save_effects(snap, action) }
+    Vec.new<Effect>()
+}
+
+fn copy_effect(url: str) -> Vec<Effect> {
+    let out = Vec.new<Effect>()
+    if url != "" { push_effect(mut out, one("copy", url, "", "", "")) }
+    out
+}
+
+fn raw_effect(snap: Snap) -> Vec<Effect> {
+    let out = Vec.new<Effect>()
+    if snap.has_viewer && snap.viewer.raw != "" { push_effect(mut out, one("open", snap.viewer.raw, "", "", "")) }
+    out
+}
+
+fn guide_effect(snap: Snap) -> Vec<Effect> {
+    let url = if snap.mode == "demo" { "https://github.com/phall1/vitrine#use-it-from-an-agent" } else { "/api/v1/guide" }
+    let out = Vec.new<Effect>()
+    push_effect(mut out, one("open", url, "", "", ""))
+    out
+}
+
+fn named_effects(snap: Snap, action: Action) -> Vec<Effect> {
+    if action.kind == "copy" { return copy_effect(snap.viewer.viewer_url) }
+    if action.kind == "raw" { return raw_effect(snap) }
+    if action.kind == "guide" { return guide_effect(snap) }
+    if action.kind == "sign-out" && can_sign_out(snap.via) {
+        let out = Vec.new<Effect>()
+        push_effect(mut out, one("logout", "", "", "", ""))
+        return out
+    }
+    let vis = vis_name(action.kind, action.arg)
+    if vis != "" && can_edit(snap) {
+        let out = Vec.new<Effect>()
+        push_effect(mut out, one("patch", snap.viewer.id, vis, "", ""))
+        return out
+    }
+    if action.kind == "retry" {
+        let out = Vec.new<Effect>()
+        if action.arg == "viewer" {
+            let route = parse_route(snap.path)
+            push_effect(mut out, one("viewer", route.id, route.version, "", ""))
+        } else {
+            push_effect(mut out, one("list", list_scope_of(parse_route(snap.path)), "", "", ""))
+        }
+        return out
+    }
+    action_effects(snap, action)
+}
+
+fn previous_version(v: Viewer) -> str {
+    let i: u64 = 0
+    while i < v.versions.len() {
+        if (v.versions.get_cloned(i) ?? Version {}).id == v.version_id {
+            return (v.versions.get_cloned(i + 1) ?? Version {}).id.clone()
+        }
+        i += 1
+    }
+    ""
+}
+
+fn load_effects(snap: Snap, patch: Patch) -> Vec<Effect> {
+    let out = Vec.new<Effect>()
+    let route = parse_route(patch.path)
+    if wants_list(snap, route) {
+        let scope = list_scope_of(route)
+        if snap.list_for != scope && snap.list_for != "loading" {
+            push_effect(mut out, one("list", scope, "", "", ""))
+        }
+    }
+    if route.name == "viewer" {
+        let key = viewer_key(route.id, route.version)
+        if snap.viewer_for != key && snap.viewer_for != "loading" {
+            push_effect(mut out, one("viewer", route.id, route.version, "", ""))
+        }
+    }
+    if snap.mode == "live" && snap.session != "loading" && snap.session != "ready" {
+        push_effect(mut out, one("whoami", "", "", "", ""))
+    }
+    if (patch.show_source || patch.show_diff) && snap.has_viewer && snap.viewer.id == route.id {
+        if snap.source_for != snap.viewer.version_id && snap.source_for != "loading" {
+            push_effect(mut out, one("source", snap.viewer.id, snap.viewer.version_id, "", ""))
+        }
+        if patch.show_diff {
+            let prev = previous_version(snap.viewer)
+            if prev != "" && snap.previous_for != prev && snap.previous_for != "loading" {
+                push_effect(mut out, one("source", snap.viewer.id, prev, "previous", ""))
+            }
+        }
+    }
+    out
+}
+
+fn join_effects(move a: Vec<Effect>, b: Vec<Effect>) -> Vec<Effect> {
+    let i: u64 = 0
+    while i < b.len() {
+        a.push(b.get_cloned(i) ?? Effect {})
+        i += 1
+    }
+    a
+}
+
+pub fn effects_for(snap: Snap, action: Action, patch: Patch) -> Vec<Effect> {
+    join_effects(move named_effects(snap, action), load_effects(snap, patch))
+}
+
+fn act(id: str, label: str, arg: str) -> Act { Act { id: id.clone(), label: label.clone(), arg: arg.clone() } }
+
+fn push_act(mut xs: Vec<Act>, move item: Act) { xs.push(move item) }
+
+fn row_meta(snap: Snap, a: Artifact) -> str {
+    let when = if a.updated_ms == 0 { "" } else { ago(snap.now_ms, a.updated_ms) }
+    if when == "" { return a.visibility.clone() }
+    "${a.visibility} · ${when}"
+}
+
+fn rows_of(snap: Snap, patch: Patch) -> Vec<Row> {
+    let found = matching(snap, patch.search)
+    let out = Vec.new<Row>()
+    let i: u64 = 0
+    while i < found.len() {
+        let a = found.get_cloned(i) ?? Artifact {}
+        out.push(Row { id: a.id.clone(), title: a.title.clone(), meta: row_meta(snap, a), on: a.id == patch.selected })
+        i += 1
+    }
+    out
+}
+
+fn selected_in(snap: Snap, patch: Patch) -> Artifact {
+    let found = matching(snap, patch.search)
+    let i: u64 = 0
+    while i < found.len() {
+        let a = found.get_cloned(i) ?? Artifact {}
+        if a.id == patch.selected { return a }
+        i += 1
+    }
+    Artifact {}
+}
+
+fn layout_of(snap: Snap, patch: Patch, route: Route) -> str {
+    if route.name == "notfound" || route.name == "login" { return "card" }
+    if route.name == "publish" { return if can_write(snap) { "studio" } else { "card" } }
+    if route.name == "home" && !snap.signed_in { return "card" }
+    if route.name == "viewer" { return "focus" }
+    if patch.studio_open { return "studio" }
+    "split"
+}
+
+fn glass_of(snap: Snap, patch: Patch, route: Route) -> Glass {
+    if route.name == "viewer" && snap.has_viewer && snap.viewer.id == route.id && snap.viewer_status != "error" {
+        return Glass {
+            kind: "live",
+            src: snap.viewer.src.clone(),
+            sandbox: if snap.viewer.sandbox == "" { SANDBOX } else { snap.viewer.sandbox.clone() },
+            title: snap.viewer.title.clone(),
+            vn: snap.viewer.vn.clone(),
+            blob: snap.viewer.src.starts_with("blob:"),
+        }
+    }
+    if route.name == "home" || route.name == "explore" {
+        let a = selected_in(snap, patch)
+        if a.id != "" && a.preview != "" {
+            return Glass {
+                kind: "live",
+                src: a.preview.clone(),
+                sandbox: SANDBOX,
+                title: a.title.clone(),
+                blob: a.preview.starts_with("blob:"),
+            }
+        }
+        if patch.search != "" && matching(snap, patch.search).len() == 0 {
+            return Glass { kind: "empty", kicker: "Search", headline: "No matches.", body: "Try a title or an id." }
+        }
+        if route.name == "explore" {
+            return Glass { kind: "empty", kicker: "Explore", headline: "Nothing public yet.", body: "Public pieces hang here." }
+        }
+        return Glass { kind: "empty", kicker: "Collection", headline: "Nothing here yet.", body: "Publish a page. It stays private until you share it." }
+    }
+    if route.name == "publish" && can_write(snap) { return Glass { kind: "draft", title: "Preview" } }
+    Glass { kind: "empty" }
+}
+
+fn plate_actions(snap: Snap, route: Route) -> Vec<Act> {
+    let out = Vec.new<Act>()
+    if route.name != "viewer" || !snap.has_viewer { return out }
+    push_act(mut out, act("copy", "Copy link", ""))
+    push_act(mut out, act("raw", "Open", ""))
+    if can_edit(snap) { push_act(mut out, act("edit", "Edit", "")) }
+    if can_edit(snap) && snap.viewer.version_id != snap.viewer.live_version && snap.viewer.version_id != "" {
+        push_act(mut out, act("rollback", "Make live", ""))
+    }
+    out
+}
+
+fn plate_of(snap: Snap, route: Route) -> Plate {
+    if route.name != "viewer" || !snap.has_viewer || snap.viewer.id != route.id { return Plate {} }
+    let kicker = if snap.viewer.owner == "" { snap.viewer.icon.clone() } else { "${snap.viewer.icon} · ${snap.viewer.owner}" }
+    Plate {
+        show: true,
+        kicker: kicker,
+        title: snap.viewer.title.clone(),
+        visibility: snap.viewer.visibility.clone(),
+        owner: can_edit(snap),
+        actions: plate_actions(snap, route),
+    }
+}
+
+fn versions_of(snap: Snap, route: Route) -> Vec<Ver> {
+    let out = Vec.new<Ver>()
+    if route.name != "viewer" || !snap.has_viewer { return out }
+    let i: u64 = 0
+    while i < snap.viewer.versions.len() {
+        let v = snap.viewer.versions.get_cloned(i) ?? Version {}
+        let label = if v.label == "" { v.id.clone() } else { v.label.clone() }
+        out.push(Ver {
+            id: v.id.clone(),
+            label: label,
+            meta: ago(snap.now_ms, v.created_ms),
+            live: v.id == snap.viewer.live_version,
+            on: v.id == snap.viewer.version_id,
+        })
+        i += 1
+    }
+    out
+}
+
+fn acts_home() -> Vec<Act> {
+    let out = Vec.new<Act>()
+    push_act(mut out, act("collection", "Collection", ""))
+    out
+}
+
+fn acts_sign_in() -> Vec<Act> {
+    let out = Vec.new<Act>()
+    push_act(mut out, act("sign-in", "Sign in", ""))
+    push_act(mut out, act("explore", "Explore", ""))
+    out
+}
+
+fn acts_retry(which: str) -> Vec<Act> {
+    let out = Vec.new<Act>()
+    push_act(mut out, act("retry", "Try again", which.clone()))
+    out
+}
+
+fn card_login(snap: Snap, route: Route) -> Card {
+    if snap.mode == "demo" {
+        return Card {
+            show: true,
+            kicker: "Demo",
+            title: "Nothing to sign in to.",
+            body: "This exhibition runs in the browser. Publish on a server you host.",
+            actions: acts_home(),
+        }
+    }
+    if snap.signed_in {
+        return Card {
+            show: true,
+            kicker: "Signed in",
+            title: snap.principal.clone(),
+            body: "This browser is signed in.",
+            actions: acts_home(),
+        }
+    }
+    Card {
+        show: true,
+        kicker: "Sign in",
+        title: "Paste a token.",
+        body: "It becomes a session cookie. The token is not stored in the browser.",
+        error: if route.login_error { "That token was not accepted." } else { "" },
+        token_form: true,
+        actions: Vec.new<Act>(),
+    }
+}
+
+fn card_of(snap: Snap, route: Route) -> Card {
+    if route.name == "notfound" {
+        return Card { show: true, kicker: "404", title: "That page isn't here.", body: "", actions: acts_home() }
+    }
+    if route.name == "login" { return card_login(snap, route) }
+    if route.name == "publish" && !snap.signed_in {
+        return Card { show: true, kicker: "Publish", title: "Sign in to publish.", body: "Writes need a person.", actions: acts_sign_in() }
+    }
+    if route.name == "publish" && !snap.writable {
+        return Card { show: true, kicker: "Demo", title: "Publishing is off.", body: "This demo is read-only.", actions: acts_home() }
+    }
+    if route.name == "home" && !snap.signed_in {
+        return Card {
+            show: true,
+            kicker: "Collection",
+            title: "Your pieces are private.",
+            body: "Sign in to see them, or browse what is public.",
+            actions: acts_sign_in(),
+        }
+    }
+    if snap.list_status == "error" || snap.viewer_status == "error" {
+        let which = if route.name == "viewer" { "viewer" } else { "list" }
+        return Card { show: true, kicker: "Error", title: "Couldn't open that.", body: snap.error.clone(), actions: acts_retry(which) }
+    }
+    Card {}
+}
+
+fn studio_of(snap: Snap, patch: Patch, route: Route) -> StudioView {
+    if layout_of(snap, patch, route) != "studio" { return StudioView {} }
+    let heading = if patch.studio.id == "" { "New page" } else { "Edit" }
+    let submit = if patch.studio.id == "" { "Publish" } else { "Save version" }
+    StudioView {
+        show: true,
+        heading: heading,
+        title: patch.studio.title.clone(),
+        visibility: if patch.studio.visibility == "" { "private" } else { patch.studio.visibility.clone() },
+        label: patch.studio.label.clone(),
+        error: patch.studio.error.clone(),
+        submit: submit,
+        note: "Private until you share it. The title comes from the page unless you set one.",
+    }
+}
+
+fn push_cmd(mut xs: Vec<Cmd>, id: str, label: str, hint: str) {
+    xs.push(Cmd { id: id.clone(), label: label.clone(), hint: hint.clone() })
+}
+
+fn commands_of(snap: Snap, patch: Patch) -> Vec<Cmd> {
+    let out = Vec.new<Cmd>()
+    push_cmd(mut out, "collection", "Collection", "G C")
+    push_cmd(mut out, "explore", "Explore", "G E")
+    if can_write(snap) { push_cmd(mut out, "new", "New page", "N") }
+    if can_edit(snap) {
+        push_cmd(mut out, "edit", "Edit", "E")
+        push_cmd(mut out, "source", "Source", "")
+        push_cmd(mut out, "changes", "Changes", "")
+        push_cmd(mut out, "vis-private", "Make private", "")
+        push_cmd(mut out, "vis-unlisted", "Make unlisted", "")
+        push_cmd(mut out, "vis-public", "Make public", "")
+        if snap.viewer.version_id != snap.viewer.live_version { push_cmd(mut out, "rollback", "Make this version live", "") }
+        push_cmd(mut out, "delete", "Delete", "")
+    }
+    if snap.has_viewer { push_cmd(mut out, "copy", "Copy link", "") }
+    push_cmd(mut out, "guide", "Guide", "")
+    if can_sign_out(snap.via) { push_cmd(mut out, "sign-out", "Sign out", "") }
+    if !snap.signed_in && snap.mode != "demo" { push_cmd(mut out, "sign-in", "Sign in", "") }
+    filter_cmds(out, patch.palette_query)
+}
+
+fn filter_cmds(move cmds: Vec<Cmd>, query: str) -> Vec<Cmd> {
+    let q = std.text.ascii_lower_str(query.trim())
+    if q == "" { return cmds }
+    let out = Vec.new<Cmd>()
+    let i: u64 = 0
+    while i < cmds.len() {
+        let c = cmds.get_cloned(i) ?? Cmd {}
+        let label = std.text.ascii_lower_str(c.label)
+        if label.contains(q) || c.id.contains(q) { out.push(c) }
+        i += 1
+    }
+    out
+}
+
+fn privacy_of(snap: Snap, route: Route, glass: Glass) -> str {
+    if glass.kind != "live" && route.name != "viewer" { return "" }
+    if route.name == "viewer" && snap.viewer.viewer_id != "" { return "This piece can see you as ${snap.viewer.viewer_id}." }
+    if snap.mode == "demo" { return "Sandboxed. Stays in this browser." }
+    if glass.kind == "live" || route.name == "viewer" { return "Sandboxed. Opaque origin. No cookies." }
+    ""
+}
+
+fn focus_of(action: Action, route: Route) -> str {
+    if action.kind == "key" && action.arg == "/" { return "search" }
+    if action.kind == "new" { return "studio-html" }
+    if action.kind == "edit" { return "studio-html" }
+    if action.kind == "palette" && action.arg != "query" && action.arg != "close" { return "palette-q" }
+    if route.name == "login" && action.kind == "navigate" { return "token" }
+    ""
+}
+
+fn diff_of(snap: Snap, patch: Patch) -> Vec<DiffLine> {
+    if !patch.show_diff { return Vec.new<DiffLine>() }
+    if snap.source_for != snap.viewer.version_id || snap.previous == "" { return Vec.new<DiffLine>() }
+    let lines = diff_lines(snap.previous, snap.source)
+    if lines.len() <= 80 { return lines }
+    let out = Vec.new<DiffLine>()
+    let i: u64 = 0
+    while i < 80 {
+        out.push(lines.get_cloned(i) ?? DiffLine {})
+        i += 1
+    }
+    out.push(DiffLine { kind: "note", text: "Truncated." })
+    out
+}
+
+fn mode_chip(snap: Snap) -> str {
+    if snap.mode != "demo" { return "" }
+    if snap.writable { return "Demo" }
+    "Read-only"
+}
+
+fn who_action(snap: Snap) -> str {
+    if can_sign_out(snap.via) { return "sign-out" }
+    if !snap.signed_in && snap.mode != "demo" { return "sign-in" }
+    ""
+}
+
+fn page_title(route: Route, plate: Plate) -> str {
+    if plate.show && plate.title != "" { return "${plate.title} · vitrine" }
+    if route.name == "explore" { return "Explore · vitrine" }
+    if route.name == "publish" { return "Publish · vitrine" }
+    if route.name == "login" { return "Sign in · vitrine" }
+    if route.name == "notfound" { return "Not found · vitrine" }
+    "Collection · vitrine"
+}
+
+pub fn build_view(snap: Snap, action: Action, patch: Patch) -> View {
+    let route = parse_route(patch.path)
+    let glass = glass_of(snap, patch, route)
+    let plate = plate_of(snap, route)
+    let card = card_of(snap, route)
+    let layout = layout_of(snap, patch, route)
+    let split = layout == "split"
+    let focused = layout == "focus"
+    let versions = versions_of(snap, route)
+    let diff = diff_of(snap, patch)
+    let title = page_title(route, plate)
+    let privacy = privacy_of(snap, route, glass)
+    View {
+        title: title,
+        layout: layout,
+        focus: focus_of(action, route),
+        principal: if snap.signed_in { snap.principal.clone() } else { "" },
+        who_action: who_action(snap),
+        mode_chip: mode_chip(snap),
+        links: links_of(route),
+        rail_show: split,
+        rail_query: patch.search.clone(),
+        rail_placeholder: "Search",
+        rows: if split { rows_of(snap, patch) } else { Vec.new<Row>() },
+        rail_empty: if split && rows_of(snap, patch).len() == 0 { "Nothing matches." } else { "" },
+        primary_show: split && can_write(snap),
+        primary: act("new", "New", ""),
+        glass: glass,
+        plate: plate,
+        versions_show: focused && versions.len() > 0,
+        versions: versions,
+        privacy: privacy,
+        card: card,
+        studio: studio_of(snap, patch, route),
+        palette_open: patch.palette_open,
+        palette_query: patch.palette_query.clone(),
+        commands: commands_of(snap, patch),
+        toast: patch.toast.clone(),
+        confirm: patch.confirm.clone(),
+        confirm_title: if patch.confirm == "delete" { "Delete this piece?" } else if patch.confirm == "rollback" { "Make this version live?" } else { "" },
+        confirm_body: if patch.confirm == "delete" { "The link stops opening." } else if patch.confirm == "rollback" { "The current page stays in the history." } else { "" },
+        source_show: patch.show_source,
+        source_note: if patch.show_source && snap.source_for != snap.viewer.version_id { "Loading source…" } else { "" },
+        diff_show: patch.show_diff,
+        diff_note: if patch.show_diff && snap.previous_for != previous_version(snap.viewer) { "Loading changes…" } else if patch.show_diff && diff_is_empty(diff) { "No changes." } else { "" },
+        diff: diff,
+    }
+}
+
+fn links_of(route: Route) -> Vec<Link> {
+    let out = Vec.new<Link>()
+    out.push(Link { id: "nav-home", label: "Collection", href: "/app/", on: route.name == "home" })
+    out.push(Link { id: "nav-explore", label: "Explore", href: "/app/explore", on: route.name == "explore" })
+    out
+}
+
+pub fn step(snap: Snap, action: Action) -> Step {
+    let patch = apply(snap, action)
+    let effects = effects_for(snap, action, patch)
+    let view = build_view(snap, action, patch)
+    Step { patch: patch, effects: effects, view: view }
+}
+
+pub fn step_json(raw: str) -> str fails { std.json.Bad } {
+    let req = std.json.decode<Req>(raw)?
+    std.json.encode(step(req.snap, req.action))
+}

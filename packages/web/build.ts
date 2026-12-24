@@ -27,6 +27,18 @@ export const frontendDistOverride = (env: Record<string, string | undefined> = p
   return dir ? resolve(dir) : undefined;
 };
 
+async function buildBlood(out: string): Promise<void> {
+  const dir = join(WEB_DIR, "../blood");
+  const linker = join(dir, "wasm-ld.sh");
+  const proc = Bun.spawn(["blood", "build", "vitrine_web.vw_turn", "--target", "wasm32-unknown-unknown", "--emit", "cdylib", "-o", out], {
+    cwd: dir,
+    env: { ...process.env, PATH: `${process.env.HOME}/.blood/bin:${process.env.PATH ?? ""}`, BLOOD_WASM_LD: linker },
+    stdout: "inherit",
+    stderr: "inherit",
+  });
+  if ((await proc.exited) !== 0) throw new Error("blood build failed — install Blood from https://blood-lang.org");
+}
+
 async function bundle(entry: string, outdir: string, name: string): Promise<void> {
   const res = await Bun.build({
     entrypoints: [join(WEB_DIR, entry)],
@@ -51,6 +63,7 @@ export async function buildWeb(): Promise<string[]> {
 
   await bundle("src/app/main.ts", "app", "main.js");
   await bundle("src/app/app.css", "app", "app.css");
+  await buildBlood(join(DIST_DIR, "app/app.wasm"));
   await bundle("src/landing/landing.ts", "", "landing.js");
   await bundle("src/landing/landing.css", "", "landing.css");
 

@@ -1,0 +1,143 @@
+namespace vitrine_web
+
+// Paths the server already serves as the app shell. The query carries `version` or `id` only.
+pub struct Route {
+    name: str = ""
+    id: str = ""
+    version: str = ""
+    edit_id: str = ""
+    login_error: bool = false
+}
+
+pub fn route_home() -> Route { Route { name: "home" } }
+
+fn hex_digit(n: u64) -> str {
+    let digits = "0123456789ABCDEF"
+    let i = n % 16
+    digits[i..i + 1].clone()
+}
+
+fn is_unreserved(b: u8) -> bool {
+    let letter = (b >= 65 && b <= 90) || (b >= 97 && b <= 122)
+    let digit = b >= 48 && b <= 57
+    letter || digit || b == 45 || b == 46 || b == 95 || b == 126
+}
+
+pub fn pct_encode(s: str) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < s.len() {
+        let b = s.byte(i)
+        if is_unreserved(b) {
+            out.push(s[i..i + 1].clone())
+        } else {
+            let n = b.to_u64()
+            out.push("%")
+            out.push(hex_digit(n / 16))
+            out.push(hex_digit(n % 16))
+        }
+        i += 1
+    }
+    out
+}
+
+fn hex_val(b: u8) -> Option<u8> {
+    if b >= 48 && b <= 57 { return .Some(b - 48) }
+    if b >= 65 && b <= 70 { return .Some(b - 55) }
+    if b >= 97 && b <= 102 { return .Some(b - 87) }
+    .None
+}
+
+pub fn pct_decode(s: str) -> str {
+    let bytes = Vec.new<u8>()
+    let i: u64 = 0
+    while i < s.len() {
+        let b = s.byte(i)
+        if b == 37 && i + 2 < s.len() {
+            let hi = hex_val(s.byte(i + 1))
+            let lo = hex_val(s.byte(i + 2))
+            if hi is .Some(h) {
+                if lo is .Some(l) {
+                    bytes.push(h * 16 + l)
+                    i += 3
+                    continue
+                }
+            }
+        }
+        bytes.push(b)
+        i += 1
+    }
+    std.text.from_utf8(bytes) catch { std.Malformed { .. } => s.clone() }
+}
+
+struct PathQuery {
+    path: str = ""
+    query: str = ""
+}
+
+fn split_query(raw: str) -> PathQuery {
+    let cut = raw.find("?") catch { std.NotFound { .. } => return PathQuery { path: raw.clone() } }
+    PathQuery { path: raw[0..cut].clone(), query: raw[cut + 1..raw.len()].clone() }
+}
+
+fn strip_slash(path: str) -> str {
+    if path == "" { return "/" }
+    if path.len() > 1 && path.ends_with("/") { return path[0..path.len() - 1].clone() }
+    path.clone()
+}
+
+fn param_match(part: str, key: str) -> Option<str> {
+    let cut = part.find("=") catch { std.NotFound { .. } => return .None }
+    if part[0..cut].clone() != key { return .None }
+    if cut + 1 >= part.len() { return .Some("") }
+    .Some(pct_decode(part[cut + 1..part.len()].clone()))
+}
+
+pub fn query_param(q: str, key: str) -> str {
+    let parts = q.split("&")
+    let i: u64 = 0
+    while i < parts.len() {
+        let part = parts.get_cloned(i) ?? ""
+        if param_match(part, key) is .Some(v) { return v }
+        i += 1
+    }
+    ""
+}
+
+fn one_segment(rest: str) -> str {
+    if rest == "" || rest.contains("/") { return "" }
+    pct_decode(rest)
+}
+
+fn viewer_id(path: str) -> str {
+    if path.starts_with("/app/v/") { return one_segment(path[7..path.len()].clone()) }
+    if path.starts_with("/v/") { return one_segment(path[3..path.len()].clone()) }
+    ""
+}
+
+pub fn parse_route(raw: str) -> Route {
+    let pq = split_query(raw)
+    let path = strip_slash(pq.path)
+    if path == "/" || path == "/index.html" || path == "/app" { return route_home() }
+    if path == "/explore" || path == "/app/explore" { return Route { name: "explore" } }
+    if path == "/publish" || path == "/app/publish" {
+        return Route { name: "publish", edit_id: query_param(pq.query, "id") }
+    }
+    if path == "/login" || path == "/app/login" {
+        return Route { name: "login", login_error: query_param(pq.query, "error") == "1" }
+    }
+    let id = viewer_id(path)
+    if id != "" { return Route { name: "viewer", id: id, version: query_param(pq.query, "version") } }
+    Route { name: "notfound" }
+}
+
+pub fn viewer_path(id: str, version: str, live: str) -> str {
+    let enc = pct_encode(id)
+    if version == "" || version == live { return "/app/v/$enc" }
+    "/app/v/$enc?version=${pct_encode(version)}"
+}
+
+pub fn publish_path(id: str) -> str {
+    if id == "" { return "/app/publish" }
+    "/app/publish?id=${pct_encode(id)}"
+}

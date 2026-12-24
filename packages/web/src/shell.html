@@ -12,18 +12,83 @@
 <link rel="stylesheet" href="/app/app.css">
 <script type="module" src="/app/main.js"></script>
 </head>
-<body>
-<div id="root">
-  <div class="boot" role="status" aria-live="polite">
-    <div class="boot-mark" aria-hidden="true"></div>
-    <p>Opening the case…</p>
+<body id="body">
+<a class="skip" href="#stage">Skip to the piece</a>
+<header class="bar">
+  <a class="brand" href="/app/" aria-label="vitrine">vitrine</a>
+  <nav id="nav" aria-label="Primary"></nav>
+  <span id="chip" class="chip" hidden></span>
+  <span id="who" class="who"></span>
+  <button id="who-act" class="text" type="button" hidden></button>
+  <button id="palette-btn" class="text" type="button" data-act="palette" aria-label="Commands">⌘K</button>
+</header>
+<div id="split" class="split">
+  <aside id="rail" class="rail" hidden>
+    <input id="search" type="search" placeholder="Search" autocomplete="off" spellcheck="false" aria-label="Search">
+    <div id="rows" class="rows"></div>
+    <p id="rail-empty" class="empty-line" hidden></p>
+    <button id="primary" class="primary" type="button" data-act="new" hidden>New</button>
+  </aside>
+  <section id="stage" class="stage">
+    <header id="plate" class="plate" hidden>
+      <div>
+        <p id="kicker" class="kicker"></p>
+        <h1 id="plate-title"></h1>
+      </div>
+      <div id="plate-actions" class="actions"></div>
+    </header>
+    <div id="glass" class="glass">
+      <div id="empty" class="empty" hidden>
+        <p id="empty-kicker" class="kicker"></p>
+        <h2 id="empty-title"></h2>
+        <p id="empty-body"></p>
+      </div>
+    </div>
+    <ol id="versions" class="versions" hidden></ol>
+    <p id="privacy" class="privacy" hidden></p>
+    <p id="source-note" class="privacy" hidden></p>
+    <pre id="source" class="source" hidden></pre>
+    <p id="diff-note" class="privacy" hidden></p>
+    <div id="diff" class="diff" hidden></div>
+  </section>
+</div>
+<section id="card" class="card" hidden>
+  <p id="card-kicker" class="kicker"></p>
+  <h1 id="card-title"></h1>
+  <p id="card-body"></p>
+  <p id="card-error" class="error" hidden></p>
+  <form id="token-form" method="post" action="/login" hidden>
+    <input id="token" name="token" type="password" autocomplete="off" required placeholder="vt_…" aria-label="vitrine token">
+    <button class="primary" type="submit">Sign in</button>
+  </form>
+  <div id="card-actions" class="actions"></div>
+</section>
+<section id="studio" class="studio" hidden>
+  <header class="studio-bar">
+    <button class="text" type="button" data-act="collection">Back</button>
+    <h1 id="studio-heading"></h1>
+    <button id="studio-submit" class="primary" type="button">Publish</button>
+  </header>
+  <input id="studio-title" placeholder="Title, or leave it to the page" autocomplete="off" maxlength="200" aria-label="Title">
+  <div id="vis-edit" class="segments" hidden></div>
+  <input id="studio-label" placeholder="Version label" autocomplete="off" maxlength="80" aria-label="Version label">
+  <textarea id="studio-html" spellcheck="false" aria-label="HTML"></textarea>
+  <p id="studio-error" class="error" hidden></p>
+  <p id="studio-note" class="privacy"></p>
+</section>
+<div id="palette" class="palette" hidden>
+  <input id="palette-q" placeholder="Jump, publish, share" autocomplete="off" spellcheck="false" aria-label="Commands">
+  <div id="commands"></div>
+</div>
+<div id="confirm" class="confirm" hidden role="dialog" aria-modal="true">
+  <h2 id="confirm-title"></h2>
+  <p id="confirm-body"></p>
+  <div class="actions">
+    <button id="confirm-yes" class="primary" type="button" data-act="confirm-yes">Confirm</button>
+    <button id="confirm-no" class="text" type="button" data-act="confirm-no">Cancel</button>
   </div>
 </div>
-<noscript>
-  <div class="noscript">
-    <h1>vitrine</h1>
-    <p>The app needs JavaScript. Artifact pages opened raw do not.</p>
-  </div>
-</noscript>
+<p id="toast" class="toast" hidden role="status"></p>
+<form id="logout-form" method="post" action="/logout" hidden></form>
 </body>
 </html>

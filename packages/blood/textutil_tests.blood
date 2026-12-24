@@ -1,0 +1,30 @@
+namespace vitrine_web
+
+test "ages stay in words" {
+    let now = 1_700_000_000_000u64
+    assert ago(now, now) == "just now"
+    assert ago(now, now - 30_000) == "just now"
+    assert ago(now, now - 120_000) == "2 minutes ago"
+    assert ago(now, now - 3_600_000) == "1 hour ago"
+    assert ago(now, now - 172_800_000) == "2 days ago"
+}
+
+test "search is a case-fold contains" (seed: u64, mut random: std.Tape) {
+    let title = "Tide Chart"
+    let n = random.pick(title.len()) + 1
+    let q = title[0..n].clone()
+    assert matches_query(q, title, "nope")
+    assert matches_query("TIDE", title, "nope")
+    assert matches_query("c0de", "Field", "c0de1a")
+    assert !matches_query("zzz", title, "id")
+    assert matches_query("  ", title, "id")
+}
+
+test "a one-line edit is a delete and an add" {
+    let d = diff_lines("a\nb\nc\n", "a\nB\nc\n")
+    assert d.len() == 4
+    assert (d.get_cloned(1) ?? DiffLine {}).kind == "del"
+    assert (d.get_cloned(1) ?? DiffLine {}).text == "b"
+    assert (d.get_cloned(2) ?? DiffLine {}).kind == "add"
+    assert diff_is_empty(diff_lines("same\n", "same\n"))
+}

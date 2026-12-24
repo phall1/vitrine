@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "vitrine front end: the live app shell plus the static demo landing/demo tree. Framework-free, built to static files, replaceable as a whole (e.g. by a Rune build).",
+  "description": "vitrine front end. The live app is Blood compiled to WebAssembly; this package is the shell, the syscall table, and the static demo.",
   "scripts": {
     "build": "bun build.ts",
     "dev": "bun build.ts --watch",

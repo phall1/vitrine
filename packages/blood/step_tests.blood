@@ -1,0 +1,121 @@
+namespace vitrine_web
+
+fn piece(id: str, title: str) -> Artifact {
+    Artifact {
+        id: id.clone(),
+        title: title.clone(),
+        icon: "page",
+        owner: "ada@x",
+        visibility: "private",
+        live_version: "v_live",
+        updated_ms: 1_700_000_000_000u64,
+        preview: "/a/${id}/live/index.html",
+        viewer: "/app/v/${id}",
+    }
+}
+
+fn signed() -> Snap {
+    Snap { signed_in: true, writable: true, principal: "ada@x", via: "cookie", now_ms: 1_700_000_100_000u64, ..snap_blank() }
+}
+
+fn has(effects: Vec<Effect>, op: str) -> bool {
+    let i: u64 = 0
+    while i < effects.len() {
+        if (effects.get_cloned(i) ?? Effect {}).op == op { return true }
+        i += 1
+    }
+    false
+}
+
+fn cmd_has(cmds: Vec<Cmd>, id: str) -> bool {
+    let i: u64 = 0
+    while i < cmds.len() {
+        if (cmds.get_cloned(i) ?? Cmd {}).id == id { return true }
+        i += 1
+    }
+    false
+}
+
+test "a signed-out collection does not fetch mine" {
+    let s = step(snap_blank(), action_paint())
+    assert s.view.layout == "card"
+    assert s.view.card.title == "Your pieces are private."
+    assert !has(s.effects, "list")
+}
+
+test "a signed-in collection fetches mine once" {
+    let first = step(signed(), action_paint())
+    assert has(first.effects, "list")
+    assert (first.effects.get_cloned(0) ?? Effect {}).a == "mine"
+    let loaded = Snap { list_for: "mine", artifacts: Vec.new<Artifact>(), ..signed() }
+    let again = step(loaded, action_paint())
+    assert !has(again.effects, "list")
+}
+
+test "search never returns a non-match" (seed: u64, mut random: std.Tape) {
+    let arts = Vec.new<Artifact>()
+    arts.push(piece("a", "Tide Chart"))
+    arts.push(piece("b", "Field Notes"))
+    let snap = Snap { artifacts: arts, selected: "a", ..signed() }
+    let n = random.pick(4)
+    let q = if n == 0 { "tide" } else if n == 1 { "NOTES" } else if n == 2 { "zzz" } else { "" }
+    let s = step(snap, Action { kind: "search", arg: q.clone() })
+    let i: u64 = 0
+    while i < s.view.rows.len() {
+        let row = s.view.rows.get_cloned(i) ?? Row {}
+        assert matches_query(q, row.title, row.id)
+        i += 1
+    }
+    if q == "zzz" { assert s.view.rows.len() == 0 }
+}
+
+test "a non-owner cannot delete or roll back" {
+    let viewer = Viewer { id: "a", title: "Tide", is_owner: false, visibility: "public", live_version: "v1", version_id: "v0", viewer_url: "/app/v/a" }
+    let snap = Snap { path: "/app/v/a", has_viewer: true, viewer: viewer, viewer_for: "a@", viewer_status: "ready", ..signed() }
+    let s = step(snap, action_paint())
+    assert !cmd_has(s.view.commands, "delete")
+    assert !cmd_has(s.view.commands, "rollback")
+    let gone = step(Snap { path: "/app/v/a", has_viewer: true, viewer: Viewer { id: "a", is_owner: false }, ..signed() }, Action { kind: "confirm-yes" })
+    assert !has(gone.effects, "delete")
+}
+
+test "the owner of an old version can make it live" {
+    let versions = Vec.new<Version>()
+    versions.push(Version { id: "v_live", label: "now", created_ms: 10 })
+    versions.push(Version { id: "v_old", label: "then", created_ms: 1 })
+    let viewer = Viewer {
+        id: "a",
+        title: "Tide <script>",
+        is_owner: true,
+        visibility: "private",
+        live_version: "v_live",
+        version_id: "v_old",
+        versions: versions,
+        viewer_url: "https://x/app/v/a",
+    }
+    let snap = Snap { path: "/app/v/a?version=v_old", has_viewer: true, viewer: viewer, viewer_for: "a@v_old", viewer_status: "ready", ..signed() }
+    let s = step(snap, action_paint())
+    assert s.view.plate.title == "Tide <script>"
+    assert cmd_has(s.view.commands, "rollback")
+    let armed = step(snap, Action { kind: "delete" })
+    assert armed.patch.confirm == "delete"
+    let fired = step(Snap { confirm: "delete", ..snap }, Action { kind: "confirm-yes" })
+    assert has(fired.effects, "delete")
+}
+
+test "an empty page does not publish" {
+    let snap = Snap { path: "/app/publish", studio_open: true, ..signed() }
+    let s = step(snap, Action { kind: "save", html_len: 0 })
+    assert s.patch.studio.error == "The page is empty."
+    assert !has(s.effects, "publish")
+    let ok = step(snap, Action { kind: "save", arg: "Hello", arg2: "unlisted", html_len: 12, html_head: "<title>Hello</title>" })
+    assert has(ok.effects, "publish")
+    assert (ok.effects.get_cloned(0) ?? Effect {}).b == "unlisted"
+}
+
+test "escape closes the palette before it navigates" {
+    let snap = Snap { palette_open: true, path: "/app/v/a", ..signed() }
+    let s = step(snap, Action { kind: "key", arg: "Escape" })
+    assert !s.patch.palette_open
+    assert s.patch.path == "/app/v/a"
+}

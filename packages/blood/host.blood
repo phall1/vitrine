@@ -1,0 +1,184 @@
+namespace vitrine_web
+
+// Browser syscall table. The JS file forwards these and decides nothing.
+extern service Dom {
+    fn text(id: [u8], value: [u8]) = "vw_text"
+    fn attr(id: [u8], key: [u8], value: [u8]) = "vw_attr"
+    fn hidden(id: [u8], on: u32) = "vw_hidden"
+    fn cls(id: [u8], value: [u8]) = "vw_class"
+    fn title(value: [u8]) = "vw_title"
+    fn nav(path: [u8], replace: u32) = "vw_nav"
+    fn focus(id: [u8]) = "vw_focus"
+    fn value(id: [u8], text: [u8]) = "vw_value"
+    fn clear(id: [u8]) = "vw_clear"
+    fn node(parent: [u8], tag: [u8], id: [u8], text: [u8], href: [u8], act: [u8], arg: [u8]) = "vw_node"
+    fn mount(src: [u8], sandbox: [u8], title: [u8], vn: [u8], flags: u32) = "vw_mount"
+    fn bridge(artifact: [u8], viewer: [u8], vn: [u8]) = "vw_bridge_cfg"
+    fn unmount() = "vw_unmount"
+    fn fetch(id: u32, op: [u8], key: [u8], method: [u8], url: [u8], body: [u8]) = "vw_fetch"
+    fn open(url: [u8]) = "vw_open"
+    fn copy(text: [u8]) = "vw_copy"
+    fn logout() = "vw_logout"
+    fn store_get(key: [u8], mut out: [u8]) -> u32 = "vw_store_get"
+    fn store_set(key: [u8], value: [u8]) = "vw_store_set"
+}
+
+fn on(flag: bool) -> u32 { if flag { 1 } else { 0 } }
+
+fn say(id: str, value: str) needs { Dom } { Dom.text(id, value) }
+fn hide(id: str, flag: bool) needs { Dom } { Dom.hidden(id, on(flag)) }
+fn put(parent: str, tag: str, id: str, text: str, href: str, act: str, arg: str) needs { Dom } {
+    Dom.node(parent, tag, id, text, href, act, arg)
+}
+
+pub fn paint(view: View, source: str) needs { Dom } {
+    Dom.cls("body", view.layout)
+    Dom.title(view.title)
+    say("who", view.principal)
+    say("chip", view.mode_chip)
+    hide("chip", view.mode_chip == "")
+    say("who-act", if view.who_action == "sign-out" { "Sign out" } else { "Sign in" })
+    Dom.attr("who-act", "data-act", view.who_action)
+    hide("who-act", view.who_action == "")
+    Dom.clear("nav")
+    let i: u64 = 0
+    while i < view.links.len() {
+        let link = view.links.get_cloned(i) ?? Link {}
+        put("nav", "a", link.id, link.label, link.href, "", "")
+        if link.on { Dom.cls(link.id, "on") }
+        i += 1
+    }
+    hide("rail", !view.rail_show)
+    Dom.value("search", view.rail_query)
+    Dom.clear("rows")
+    let r: u64 = 0
+    while r < view.rows.len() {
+        let row = view.rows.get_cloned(r) ?? Row {}
+        let mark = if row.on { "on" } else { "" }
+        put("rows", "button", "row-${row.id}", "${row.title}  ${row.meta}", "", "open", row.id)
+        Dom.cls("row-${row.id}", mark)
+        r += 1
+    }
+    say("rail-empty", view.rail_empty)
+    hide("rail-empty", view.rail_empty == "")
+    hide("primary", !view.primary_show)
+    hide("plate", !view.plate.show)
+    say("kicker", view.plate.kicker)
+    say("plate-title", view.plate.title)
+    hide("vis", !view.plate.owner)
+    Dom.clear("plate-actions")
+    let a: u64 = 0
+    while a < view.plate.actions.len() {
+        let item = view.plate.actions.get_cloned(a) ?? Act {}
+        put("plate-actions", "button", "act-${item.id}", item.label, "", item.id, item.arg)
+        a += 1
+    }
+    paint_glass(view.glass)
+    hide("versions", !view.versions_show)
+    Dom.clear("versions")
+    let v: u64 = 0
+    while v < view.versions.len() {
+        let ver = view.versions.get_cloned(v) ?? Ver {}
+        let label = if ver.live { "live · ${ver.label}" } else { ver.label.clone() }
+        put("versions", "button", "ver-${ver.id}", "${label}  ${ver.meta}", "", "version", ver.id)
+        if ver.on { Dom.cls("ver-${ver.id}", "on") }
+        v += 1
+    }
+    say("privacy", view.privacy)
+    hide("privacy", view.privacy == "")
+    hide("card", !view.card.show)
+    say("card-kicker", view.card.kicker)
+    say("card-title", view.card.title)
+    say("card-body", view.card.body)
+    say("card-error", view.card.error)
+    hide("card-error", view.card.error == "")
+    hide("token-form", !view.card.token_form)
+    Dom.clear("card-actions")
+    let c: u64 = 0
+    while c < view.card.actions.len() {
+        let item = view.card.actions.get_cloned(c) ?? Act {}
+        put("card-actions", "button", "card-${item.id}", item.label, "", item.id, item.arg)
+        c += 1
+    }
+    hide("studio", !view.studio.show)
+    say("studio-heading", view.studio.heading)
+    say("studio-submit", view.studio.submit)
+    Dom.value("studio-title", view.studio.title)
+    Dom.value("studio-label", view.studio.label)
+    say("studio-error", view.studio.error)
+    hide("studio-error", view.studio.error == "")
+    say("studio-note", view.studio.note)
+    paint_vis(view.studio.visibility, view.studio.show)
+    hide("palette", !view.palette_open)
+    Dom.value("palette-q", view.palette_query)
+    Dom.clear("commands")
+    let k: u64 = 0
+    while k < view.commands.len() {
+        let cmd = view.commands.get_cloned(k) ?? Cmd {}
+        put("commands", "button", "cmd-${cmd.id}", cmd.label, "", cmd.id, "")
+        k += 1
+    }
+    hide("confirm", view.confirm == "")
+    say("confirm-title", view.confirm_title)
+    say("confirm-body", view.confirm_body)
+    say("toast", view.toast)
+    hide("toast", view.toast == "")
+    hide("source", !view.source_show)
+    say("source", if view.source_show { source.clone() } else { "" })
+    say("source-note", view.source_note)
+    hide("source-note", view.source_note == "")
+    hide("diff", !view.diff_show)
+    say("diff-note", view.diff_note)
+    Dom.clear("diff")
+    let d: u64 = 0
+    while d < view.diff.len() {
+        let line = view.diff.get_cloned(d) ?? DiffLine {}
+        put("diff", "div", "diff-${d}", line.text, "", "", "")
+        Dom.cls("diff-${d}", line.kind)
+        d += 1
+    }
+    if view.focus != "" { Dom.focus(view.focus) }
+}
+
+fn paint_glass(glass: Glass) needs { Dom } {
+    hide("empty", glass.kind != "empty")
+    say("empty-kicker", glass.kicker)
+    say("empty-title", glass.headline)
+    say("empty-body", glass.body)
+    if glass.kind == "live" && glass.src != "" {
+        let flags: u32 = if glass.blob { 1 } else { 0 }
+        Dom.mount(glass.src, glass.sandbox, glass.title, glass.vn, flags)
+        return
+    }
+    if glass.kind == "draft" {
+        Dom.mount("", SANDBOX, glass.title, "", 2)
+        return
+    }
+    Dom.unmount()
+}
+
+fn paint_vis(current: str, show: bool) needs { Dom } {
+    hide("vis-edit", !show)
+    if !show { return }
+    Dom.clear("vis-edit")
+    put("vis-edit", "button", "vis-private", "Private", "", "studio-vis", "private")
+    put("vis-edit", "button", "vis-unlisted", "Unlisted", "", "studio-vis", "unlisted")
+    put("vis-edit", "button", "vis-public", "Public", "", "studio-vis", "public")
+    if current != "" { Dom.cls("vis-${current}", "on") }
+}
+
+pub fn run_effect(effect: Effect, req: u32) needs { Dom } {
+    if effect.op == "list" { Dom.fetch(req, "list", effect.a, "GET", "/api/v1/artifacts?scope=${effect.a}&limit=200", "") }
+    if effect.op == "viewer" {
+        let q = if effect.b == "" { "" } else { "?version=${effect.b}" }
+        Dom.fetch(req, "viewer", viewer_key(effect.a, effect.b), "GET", "/api/v1/artifacts/${effect.a}/viewer${q}", "")
+    }
+    if effect.op == "whoami" { Dom.fetch(req, "whoami", "", "GET", "/api/v1/whoami", "") }
+    if effect.op == "source" {
+        let op = if effect.c == "previous" { "source-prev" } else { "source" }
+        Dom.fetch(req, op, effect.b, "GET", "/api/v1/artifacts/${effect.a}/files/index.html?version=${effect.b}", "")
+    }
+    if effect.op == "copy" { Dom.copy(effect.a) }
+    if effect.op == "open" { Dom.open(effect.a) }
+    if effect.op == "logout" { Dom.logout() }
+}

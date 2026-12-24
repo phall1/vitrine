@@ -1,0 +1,34 @@
+namespace vitrine_web
+
+fn copy_out(mut out: [u8], s: str) -> u32 {
+    let n = s.len()
+    if n > 16777216 { return 0 }
+    if out.len() < n { return n.to_u32() }
+    let i: u64 = 0
+    while i < n {
+        out[i] = s.byte(i)
+        i += 1
+    }
+    n.to_u32()
+}
+
+@export("vw_turn")
+pub fn vw_turn(snap: [u8], event: [u8], mut out: [u8]) -> u32 needs { Dom } {
+    let snap_raw = std.text.from_utf8_slice(snap) catch { std.Malformed { .. } => return 0 }
+    let event_raw = std.text.from_utf8_slice(event) catch { std.Malformed { .. } => return 0 }
+    copy_out(mut out, turn(snap_raw, event_raw))
+}
+
+@export("vw_bridge")
+pub fn vw_bridge(op: [u8], key: [u8], scope: [u8], nonce: [u8], vn: [u8], artifact: [u8], mut out: [u8]) -> u32 {
+    let plan = bridge_plan(
+        std.text.from_utf8_slice(op) catch { std.Malformed { .. } => return 0 },
+        std.text.from_utf8_slice(key) catch { std.Malformed { .. } => return 0 },
+        std.text.from_utf8_slice(scope) catch { std.Malformed { .. } => return 0 },
+        std.text.from_utf8_slice(nonce) catch { std.Malformed { .. } => return 0 },
+        std.text.from_utf8_slice(vn) catch { std.Malformed { .. } => return 0 },
+        std.text.from_utf8_slice(artifact) catch { std.Malformed { .. } => return 0 },
+    )
+    let raw = std.json.encode(plan)
+    copy_out(mut out, raw)
+}
